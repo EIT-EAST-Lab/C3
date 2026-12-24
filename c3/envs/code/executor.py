@@ -5,6 +5,8 @@ Runs a candidate program and its tests for CodeEnv (MBPP / MBPP+).
 - The program runs in a child process, never in the caller's, with a wall-clock timeout.
 - The child gets CPU-time and memory limits, a whitelist of builtins and imports, and no
   stdout or stderr.
+- Its string hashing is fixed, so a program whose answer follows the order of a set scores
+  the same in every run.
 
 This is not a security boundary. A program can reach the interpreter's internals and,
 through them, whatever the user running it can reach. Run it in a container, as a user
@@ -13,6 +15,8 @@ without credentials, when the programs come from a model.
 Env knobs:
 - C3_CODE_MP_CTX: spawn | fork | forkserver
   default: Linux -> forkserver, others -> spawn
+  fork can hang when the calling process has threads, and a hang is scored as a timeout;
+  a forked child also keeps the string hashing of its caller
 - C3_CODE_STARTUP_GRACE_S: extra seconds added to join()
   default: spawn/forkserver -> max(60, timeout*2), fork -> 3
 - C3_CODE_MAX_MEM_MB: int, 0 disables RLIMIT_AS (default: 4096)
@@ -36,6 +40,7 @@ import multiprocessing as mp
 import os
 import re
 import sys
+import threading
 import traceback
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -51,6 +56,10 @@ _RE_FENCE_ANY = re.compile(r"```\s*(.*?)```", flags=re.DOTALL)
 _RE_IMPORT_LINE = re.compile(r"^\s*(import\s+\w|from\s+\w)", flags=0)
 
 _VALID_MP_CTX = {"spawn", "fork", "forkserver"}
+#: The first message of a worker, sent before the program is read.
+_STARTED = "started"
+#: Held while a worker starts: the seed of its string hashing is an environment variable.
+_START_LOCK = threading.Lock()
 
 # The parent waits for the child before it reads the result, so a result larger than the
 # pipe's buffer (64 KB on Linux) would leave the two waiting for each other.
@@ -134,6 +143,9 @@ def run_mbpp_tests(
     """
     MBPP/MBPP+ evaluator.
 
+    RuntimeError when the child process ends before it reaches the program: nothing was
+    tested then, and a score of 0 would say that the program failed.
+
     Meta keys:
       - MBPP:  test_setup_code, test_list, challenge_test_list
       - MBPP+: test_imports,   test_list, test (script fallback)
@@ -182,13 +194,22 @@ def run_mbpp_tests(
 
     timed_out = False
     try:
-        proc.start()
+        _start(proc)
         try:
             child_conn.close()
         except Exception:
             pass
 
         proc.join(timeout=timeout_s + grace_s)
+        if not _started(parent_conn):
+            exit_code = proc.exitcode
+            if proc.is_alive():
+                proc.terminate()
+                proc.join(timeout=0.2)
+            raise RuntimeError(
+                "the worker process of the code scorer did not reach the program "
+                f"(start method {ctx_name}, exit code {exit_code}); its own error is on stderr"
+            )
         if proc.is_alive():
             timed_out = True
             try:
@@ -328,6 +349,32 @@ def _timeout_result(base_total: int) -> Dict[str, Any]:
     }
 
 
+def _start(proc: Any) -> None:
+    """Start a worker with PYTHONHASHSEED=0, unless the environment sets it.
+
+    Python draws the seed anew for every interpreter, and the order of a set of strings
+    follows it: a program that returns `list(set(...))` would pass in one run and fail in
+    the next.
+    """
+    with _START_LOCK:
+        unset = "PYTHONHASHSEED" not in os.environ
+        if unset:
+            os.environ["PYTHONHASHSEED"] = "0"
+        try:
+            proc.start()
+        finally:
+            if unset:
+                del os.environ["PYTHONHASHSEED"]
+
+
+def _started(conn: Any) -> bool:
+    """Whether the worker sent _STARTED, which it does before it touches the program."""
+    try:
+        return bool(conn.poll()) and conn.recv() == _STARTED
+    except EOFError:
+        return False
+
+
 def _recv_or_default(conn: Any, base_total: int) -> Dict[str, Any]:
     if conn.poll(0.2):
         try:
@@ -463,6 +510,7 @@ def _worker_run(
     conn: Any,
 ) -> None:
     _silence_torch_dynamo_atexit_best_effort()
+    conn.send(_STARTED)
 
     base_total = int(len(tests) + len(challenge) + (1 if (test_script and not tests) else 0))
     try:

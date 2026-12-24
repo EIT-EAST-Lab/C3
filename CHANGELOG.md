@@ -68,6 +68,11 @@ MBPP rows change. `configs/results_keys_v3.json` is now `configs/results_keys.js
 - The code scorer takes the text of the end-of-turn token off a message before it reads
   the program. A program written without a code fence used to fail on it as a syntax
   error.
+- The code scorer raises an error when its worker process ends before it reaches the
+  program. It used to score the program 0, so a machine on which no worker starts scored
+  every program 0 without a word.
+- The code scorer fixes the string hashing of its workers. A program whose answer follows
+  the order of a set used to pass in one run and fail in the next.
 - An empty or damaged id list of a question pool stops the preparation. It used to be
   skipped.
 
