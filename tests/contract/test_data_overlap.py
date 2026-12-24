@@ -170,12 +170,15 @@ def test_the_gate_and_the_preparer_normalize_identically() -> None:
 
 
 def test_gate_reads_the_question_under_every_column_name_the_loader_accepts() -> None:
-    assert gate.QUESTION_KEY_CANDIDATES == preparer.QUESTION_KEY_CANDIDATES
+    assert sorted(gate.QUESTION_KEY_CANDIDATES) == sorted(preparer.QUESTION_KEY_CANDIDATES)
     for field in gate.QUESTION_KEY_CANDIDATES:
         assert gate.question_key({field: ' q '}) == 'q'
     assert gate.question_key({'answer': '2'}) == ''
-    # `input` wins over the later names, as it does in the trainer.
-    assert gate.question_key({'text': 'b', 'input': 'a'}) == 'a'
+    # The statement wins over what the agents read, which in a code row also shows its tests.
+    assert gate.question_key({'input': 'a\nYour code should pass these tests:\n\nassert f()', 'text': 'a'}) == 'a'
+    # Without a `text`, the order is the trainer's own.
+    names = [name for name in gate.QUESTION_KEY_CANDIDATES if name != 'text']
+    assert names == [name for name in preparer.QUESTION_KEY_CANDIDATES if name != 'text']
 
 
 def test_gate_exits_two_when_no_file_was_prepared(tmp_path: Path) -> None:

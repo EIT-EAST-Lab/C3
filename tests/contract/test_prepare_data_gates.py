@@ -41,6 +41,7 @@ def _load(name: str) -> ModuleType:
 def _mbpp_row(**over: Any) -> Dict[str, Any]:
     row = {
         "task_id": 11,
+        "input": "Write a function to add two numbers.\nYour code should pass these tests:\n\nassert add(1, 2) == 3",
         "text": "Write a function to add two numbers.",
         "code": "def add(a, b):\n    return a + b",
         "test_list": ["assert add(1, 2) == 3"],
@@ -149,6 +150,36 @@ def test_the_statement_comes_out_of_the_docstring_without_the_assertion() -> Non
     assert pc.mbpp_plus_statement(_evalplus_task()["prompt"]) == "Write a function to add two numbers."
     assert pc.mbpp_plus_statement('"""\nLine one.\nLine two.\nassert f(1) == 2\n"""\n') == "Line one. Line two."
     assert pc.mbpp_plus_statement("") == ""
+
+
+def test_the_agents_read_the_name_of_the_function_the_tests_call() -> None:
+    """The statement alone does not name it, and every test then ends in a NameError."""
+    pc = _load("prepare_code")
+    upstream = {
+        "task_id": 2,
+        "text": "Write a function to find the shared elements from the given two lists.",
+        "code": "def similar_elements(a, b):\n    return tuple(set(a) & set(b))",
+        "test_list": ["assert similar_elements((3, 4), (4, 5)) == (4,)", "assert similar_elements((1,), (2,)) == ()"],
+        "test_setup_code": "",
+    }
+    row = pc._canon_mbpp_row(upstream, "s")
+    assert row["text"] == upstream["text"]
+    assert row["input"] == (
+        "Write a function to find the shared elements from the given two lists.\n"
+        "Your code should pass these tests:\n\n"
+        "assert similar_elements((3, 4), (4, 5)) == (4,)\n"
+        "assert similar_elements((1,), (2,)) == ()"
+    )
+    # A row with nothing to show has no input, and the write door refuses it.
+    assert pc._canon_mbpp_row(dict(upstream, text=None), "s")["input"] == ""
+    assert pc._canon_mbpp_row(dict(upstream, test_list=None), "s")["input"] == ""
+
+    plus = pc.canon_mbpp_plus_row(_evalplus_task(), "s")
+    assert plus["input"] == (
+        "Write a function to add two numbers.\nYour code should pass these tests:\n\nassert add(1, 2) == 3"
+    )
+    with pytest.raises(SystemExit, match="does not name"):
+        pc.canon_mbpp_plus_row(_evalplus_task(prompt='"""\nWrite a function to add two numbers.\n"""\n'), "s")
 
 
 def test_every_key_a_consumer_reads_is_filled_and_the_task_id_is_an_integer() -> None:
@@ -425,6 +456,22 @@ def test_a_row_without_a_problem_statement_is_refused_and_leaves_nothing_behind(
     assert isinstance(excinfo.value.code, str)
     assert not out.exists()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_row_whose_problem_the_agents_would_not_see_is_refused(tmp_path: Path) -> None:
+    """A row with the statement and no `input` is the shape the files had before they showed their tests."""
+    pc = _load("prepare_code")
+    row = _mbpp_row()
+    del row["input"]
+    out = tmp_path / "test.jsonl"
+    with pytest.raises(SystemExit) as excinfo:
+        pc._write_checked("MBPP-test", out, [row])
+    assert "row 0 has an empty problem statement" in str(excinfo.value)
+
+    old = tmp_path / "old.jsonl"
+    old.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="regenerate it with --overwrite 1"):
+        pc._check_rows_complete_on_disk("MBPP-test", old)
 
 
 def test_a_row_without_tests_is_refused(tmp_path: Path) -> None:

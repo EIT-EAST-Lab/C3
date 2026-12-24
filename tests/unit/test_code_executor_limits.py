@@ -114,6 +114,18 @@ def test_a_failure_with_a_long_message_does_not_become_a_timeout() -> None:
     assert all(len(text) < 1000 for text in info["fail_examples"])
 
 
+@pytest.mark.parametrize("end", ["<|im_end|>", "<|endoftext|>", "\n<|im_end|>", ""])
+def test_a_message_as_the_generation_path_records_it_scores(end: str) -> None:
+    """The Actor writes its program without a fence, and the recorded message ends in the end-of-turn text."""
+    score, info = code_executor.run_mbpp_tests(
+        candidate_code="def add(a, b):\n    return a + b" + end,
+        ref_code=None,
+        sample_meta={"test_list": ["assert add(1, 2) == 3"]},
+        timeout=5,
+    )
+    assert (score, info["fail_examples"]) == (1.0, [])
+
+
 @pytest.mark.parametrize("fence", ["```python\n", "```python3\n", "```py\n", "```\n", "```Python\n"])
 def test_the_program_is_read_out_of_its_code_block(fence: str) -> None:
     assert code_executor._extract_code(f"Here it is:\n{fence}def f():\n    return 1\n```\nDone.") == (

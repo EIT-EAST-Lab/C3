@@ -135,7 +135,7 @@ outputs:
 - name: MBPP-train
   type: code
   output_path: data/MBPP/train.jsonl
-  sha256: 5232fdbbf6cd79893b84348a08a4fab13dc602276ee910bd351711d6f6b237a7
+  sha256: ae73d50976ce70228528094404fbbaca3fd2e71dfbcd9031670cdf9b514dd19b
   source:
     kind: huggingface
     id: google-research-datasets/mbpp
@@ -149,11 +149,12 @@ outputs:
       is drawn from the sanitized MBPP and therefore spans the train id range as well),
       so 317 remain. The subtraction is by normalized problem text, the key
       check_overlap.py compares; check_overlap.py verifies the result against MBPP-test
-      and MBPP+.
+      and MBPP+. A row keeps the statement in text; input is what the agents read, the
+      statement followed by the row's three tests.
 - name: MBPP-test
   type: code
   output_path: data/MBPP/test.jsonl
-  sha256: 8cf2280346c94503926621bc7c7036424695d97309a8309190ccec06bb377fd0
+  sha256: cd302b89f1ebf24aac77a4500af8fb0016af76226904ffa533e71b090afd1629
   source:
     kind: huggingface
     id: google-research-datasets/mbpp
@@ -162,11 +163,11 @@ outputs:
     revision: 4bb6404fdc6cacfda99d4ac4205087b89d32030c
     license: CC BY 4.0
     notes: MBPP test split of the full config, used for evaluation only. Same revision
-      as MBPP-train.
+      and same row format as MBPP-train.
 - name: MBPP+
   type: code
   output_path: data/MBPP_PLUS/test.jsonl
-  sha256: e6d0661c1317a3cfec35b5e9dad9d012b3fc26f2ad55c1184a6177107db5cfd3
+  sha256: a36b748a818e4e6695b3dabf0aef3e1404554c6aea0869f135336879749c8d6c
   source:
     kind: evalplus
     id: mbpp_plus
@@ -174,9 +175,10 @@ outputs:
     revision: evalplus@0.3.1
     notes: MBPP+ evaluation artifact, 378 tasks with 1174 base inputs and 39841 plus
       inputs, one generated test each. A row carries the statement taken out of the
-      EvalPlus docstring prompt, the reference solution, every input as a literal, and
-      a test_setup_code that computes the expected value by running the reference and
-      compares with EvalPlus's own rules. The expected values are not stored because
+      EvalPlus docstring prompt, the input the agents read (that statement followed by
+      the assertion the docstring shows), the reference solution, every input as a
+      literal, and a test_setup_code that computes the expected value by running the
+      reference and compares with EvalPlus's own rules. The expected values are not stored because
       writing them out comes to 1.3 GB. EvalPlus is the only source, and preparation
       fails when it is unavailable.
 - name: Minerva-Math
