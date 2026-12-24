@@ -17,6 +17,10 @@ in its first paragraph.
   its versions have such advisories.
 - The README and the project page name the venue, ICLR 2027, at the top, and the
   package description in `pyproject.toml` names it too.
+- The repository carries the title of the accepted paper, "The Trace Is the State:
+  Unbiased Credit Assignment for LLM Agent Teams" (arXiv:2603.06859v5): the README,
+  the project page and its abstract, the citation files, the social card and the
+  headers that name the paper. The BibTeX entry notes the publication at ICLR 2027.
 
 ## [0.3.2] - 2026-12-24
 

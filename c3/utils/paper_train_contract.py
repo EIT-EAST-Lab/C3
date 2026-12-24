@@ -1,6 +1,6 @@
 """The paper training contract: the three training recipes of the paper, by name.
 
-The paper is "The Trace Is the State: Exact Credit Assignment for LLM Agent
+The paper is "The Trace Is the State: Unbiased Credit Assignment for LLM Agent
 Teams" (arXiv:2603.06859). Its hyperparameter tables are the authority for
 every value in this module: Table 5 (the settings all three methods share),
 Table 6 (the settings specific to C3) and the baseline details of Appendix B.2.

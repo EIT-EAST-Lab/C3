@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the paper The Trace Is the State: Exact Credit Assignment for LLM Agent Teams (arXiv:2603.06859)."
+message: "If you use this software, please cite the paper The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams (ICLR 2027, arXiv:2603.06859)."
 title: "C3: Credit assignment by counterfactual continuation"
 type: software
 license: Apache-2.0
@@ -31,7 +31,7 @@ version: 0.3.2
 date-released: "2026-12-24"
 preferred-citation:
   type: article
-  title: "The Trace Is the State: Exact Credit Assignment for LLM Agent Teams"
+  title: "The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams"
   authors:
     - family-names: Chen
       given-names: Yanjun
@@ -53,4 +53,4 @@ preferred-citation:
   journal: "arXiv"
   doi: 10.48550/arXiv.2603.06859
   url: "https://arxiv.org/abs/2603.06859"
-  notes: "arXiv:2603.06859 [cs.LG, cs.AI]."
+  notes: "arXiv:2603.06859 [cs.LG, cs.AI]. Published as a conference paper at ICLR 2027."

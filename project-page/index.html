@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</title>
+  <title>C3 | The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams</title>
   <meta name="description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta name="theme-color" content="#b24a2f">
   <link rel="canonical" href="https://eit-east-lab.github.io/C3/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://eit-east-lab.github.io/C3/">
-  <meta property="og:title" content="C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
+  <meta property="og:title" content="C3 | The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams">
   <meta property="og:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta property="og:image" content="https://eit-east-lab.github.io/C3/assets/figs/c3-social.png">
-  <meta property="og:image:alt" content="The C3 logo and the paper title, The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
+  <meta property="og:image:alt" content="The C3 logo and the paper title, The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
+  <meta name="twitter:title" content="C3 | The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams">
   <meta name="twitter:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta name="twitter:image" content="https://eit-east-lab.github.io/C3/assets/figs/c3-social.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -44,7 +44,7 @@
       <div class="hero-grid">
         <div class="hero-copy">
           <p class="eyebrow">ICLR 2027</p>
-          <h1>The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</h1>
+          <h1>The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams</h1>
           <p class="authors">
             Yanjun Chen<sup>1,2*</sup>, Yirong Sun<sup>1</sup>, Hanlin Wang<sup>2</sup>, Jinghan Wang<sup>3</sup>, Xinming Zhang<sup>1</sup>, Xiaoyu Shen<sup>1</sup>, Wenjie Li<sup>2</sup>, Wei Zhang<sup>1&dagger;</sup>
           </p>
@@ -116,7 +116,7 @@
         </div>
         <div class="abstract-card">
           <p>
-Credit assignment for a team of LLM agents, what each message was worth, has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. A credit signal can then be judged as any estimator is: by bias, variance, and agreement with an independent reference. C3, credit assignment by counterfactual continuation, substitutes one message at a decision point and continues the run to the terminal reward, so its credit is unbiased, exact up to Monte Carlo error. Given the sampled alternatives, that error’s variance follows a derived law with no term for the number of agents, and the observed noise follows the law on 6 workflows of 2 to 10 decision points. On the 2-agent chain, from 4 continuations, C3 ranks alternatives at 0.69 rank correlation against a 16-continuation reference, near the 0.73 at which 2 such references agree; a critic trained on the same rollouts reaches 0.29. Used as the advantage in training a 2-agent team, C3 beats MAGRPO, the stronger baseline in our comparison, and spends 37% fewer training tokens than MAPPO, since only the messages downstream of a decision point are regenerated. When the trace is the state, credit need not be predicted; it can be exact.
+Credit assignment for a team of LLM agents, what each message was worth, has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. A credit signal can then be judged as any estimator is: by bias, variance, and agreement with an independent reference. C3, credit assignment by counterfactual continuation, substitutes one message at a decision point and continues the run to the terminal reward, so its credit is unbiased, with Monte Carlo noise as its only error. Given the sampled alternatives, that error’s variance follows a derived law with no term for the number of agents, and the observed noise follows the law on 6 workflows of 2 to 10 decision points. On the 2-agent chain, from 4 continuations, C3 ranks alternatives at 0.69 rank correlation against a 16-continuation reference, near the 0.73 at which 2 such references agree; a critic trained on the same rollouts reaches 0.29. Used as the advantage in training a 2-agent team, C3 beats MAGRPO, the stronger baseline in our comparison, and spends 37% fewer training tokens than MAPPO, since only the messages downstream of a decision point are regenerated. When the trace is the state, credit need not be predicted; its counterfactual can be executed.
           </p>
         </div>
       </section>
@@ -234,14 +234,15 @@ RECIPE=a3   bash scripts/40_train/paper_train.sh  # Table 8</code></pre>
             <p class="copy-status" id="copy-status" aria-live="polite"></p>
           </div>
           <pre class="citation-block" id="bibtex"><code>@misc{chen2026trace,
-  title         = {The Trace Is the State: Exact Credit Assignment for {LLM} Agent Teams},
+  title         = {The Trace Is the State: Unbiased Credit Assignment for {LLM} Agent Teams},
   author        = {Yanjun Chen and Yirong Sun and Hanlin Wang and Jinghan Wang and Xinming Zhang and Xiaoyu Shen and Wenjie Li and Wei Zhang},
   year          = {2026},
   eprint        = {2603.06859},
   archivePrefix = {arXiv},
   primaryClass  = {cs.LG},
   doi           = {10.48550/arXiv.2603.06859},
-  url           = {https://arxiv.org/abs/2603.06859}
+  url           = {https://arxiv.org/abs/2603.06859},
+  note          = {Published as a conference paper at ICLR 2027}
 }</code></pre>
         </div>
       </section>
