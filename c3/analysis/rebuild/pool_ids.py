@@ -34,8 +34,9 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
-__all__ = ["ID_FIELDS", "ID_HASH_PREFIX_CHARS", "row_id", "load_pool_ids", "pool_rows"]
+__all__ = ["ID_FIELDS", "ID_HASH_PREFIX_CHARS", "row_id", "load_pool_ids", "add_pool_counts", "pool_rows"]
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 ID_FIELDS = ("unique_id", "task_id", "id")
 
 # How much of the SHA256 hexadecimal digest a fallback id keeps. Sixteen
@@ -91,6 +92,25 @@ def load_pool_ids(path: Path) -> List[str]:
     if taken is not None and int(taken) != len(ids):
         raise ValueError(f"{path} says screen.taken={taken} but lists {len(ids)} ids")
     return ids
+
+
+def add_pool_counts(builder: Any, prefix: str, id_list: str) -> None:
+    """
+    Write the counts of a pool to a summary: the questions its probe screened, the
+    informative ones among them, and those the pool takes.
+
+    `builder` is an `aggregate_e1.SummaryBuilder`; a count its manifest has no key for
+    is passed over. `prefix` is the head of the keys, and `id_list` is relative to the
+    repository root.
+    """
+    load_pool_ids(REPO_ROOT / id_list)
+    screen = json.loads((REPO_ROOT / id_list).read_text(encoding="utf-8"))["screen"]
+    for name, what in (("screened", "questions the probe drew alternatives on"),
+                       ("informative", "questions at which its returns are not all equal"),
+                       ("taken", "of these, the first ones in the order of the file, which make the pool")):
+        key = "%s.%s" % (prefix, name)
+        if key in builder.manifest:
+            builder.add(key, int(screen[name]), n=int(screen["screened"]), source=id_list, note=what)
 
 
 def pool_rows(id_list: Path, parent: Path) -> List[Dict[str, Any]]:

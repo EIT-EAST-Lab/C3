@@ -304,14 +304,16 @@ def build_argv(
     meta: Dict[str, Any],
     overwrite: bool,
     batched: bool = True,
+    task: Optional[str] = None,
 ) -> List[str]:
+    """The build-buckets command of one cell. `task` is the task file, by default the workflow's own."""
     argv = [
         python_bin,
         "-m",
         ANALYSIS_MODULE,
         "build-buckets",
         "--task",
-        task_yaml_for(workflow),
+        task or task_yaml_for(workflow),
         "--split",
         split,
         "--policy_ckpt",

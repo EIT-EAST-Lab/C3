@@ -180,9 +180,11 @@ None of these models is gated, so no login is needed. A Hugging Face token
 
 ### Training recipes
 
-Three recipes, one per trained table of the paper: `main` (Table 2), `long`
-(Table 7) and `a3` (Table 8). Each trains MAPPO, MAGRPO and C3 with the
-settings of Tables 5 and 6 and Appendix B.2.
+One recipe per trained table of the paper: `main` (Table 2), `variants` (Table
+R1), `scale_matched` (Table R5) and `a3` (Table 8) in the main setting, `long`
+(Table 7) and `long_seeds` (Table R4) in the long-generation setting. A recipe
+names its methods, its training seeds and the settings of Tables 5 and 6 and
+Appendix B.2.
 
 ```bash
 export PRETRAIN='Qwen/Qwen3-4B-Instruct-2507'
@@ -199,9 +201,10 @@ checkpoints and final model under its own directory, `ckpt/_runs/<run_id>/`.
 
 Every trained model is evaluated by `scripts/70_rebuild/final_eval.py`, and the
 records are aggregated on the CPU by `c3.analysis.rebuild.aggregate_5seed`
-(Tables 2, 8 and 10) and `c3.analysis.rebuild.aggregate_e2` (Table 7). The
-measurements of Sections 3 and 4 have their own drivers under
-`scripts/70_rebuild/`. The commands, and which driver produces which table, are
+(Tables 2, 8, 10, R1, R2, R5 and R7) and `c3.analysis.rebuild.aggregate_e2`
+(Tables 7 and R4). The measurements of Sections 3 and 4 and of Appendix B.10
+have their own drivers under `scripts/70_rebuild/`. The commands, and which driver
+produces which table, are
 in [scripts/70_rebuild/README.md](../scripts/70_rebuild/README.md). Which suites,
 with what decoding, where k comes from and what the evaluation record holds are
 all in [Evaluation Protocol](32_evaluation_protocol.md).

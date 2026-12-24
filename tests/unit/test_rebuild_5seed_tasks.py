@@ -1,8 +1,8 @@
-"""CPU tests of the 5-seed task files and of evaluating a 3-agent model with final_eval.py.
+"""CPU tests of the task files of the main setting and of evaluating a 3-agent model with final_eval.py.
 
 Covers configs/tasks/math_5seed.yaml and math_5seed_a3.yaml (the training tasks
-of RECIPE=main and RECIPE=a3) and configs/tasks/math_final_eval_a3.yaml (the
-evaluation of the 3-agent 5-seed run, Table 8): the training data is the MATH
+of the main setting on the 2-agent and the 3-agent workflow) and
+configs/tasks/math_final_eval_a3.yaml (the evaluation of Table 8): the training data is the MATH
 training split alone, the roles are the team the recipe trains, and
 scripts/70_rebuild/final_eval.py plans, writes and summarizes a greedy
 evaluation of a 3-agent model on the four benchmarks of Table 8, whose record
@@ -155,7 +155,7 @@ def test_a_3agent_record_reaches_table8(tmp_path: Path) -> None:
     summary = tmp_path / "summary.json"
     assert aggregate_5seed.main(["--results", str(results), "--out", str(summary)]) == 0
     doc = json.loads(summary.read_text(encoding="utf-8"))
-    cell = doc["tables"]["a3_4b"]["rows"]["c3"]
+    cell = doc["tables"]["rows"]["a3_4b"]["c3"]
     assert cell["math500"]["mean"] == pytest.approx(80.0)
     assert cell["math500"]["std"] == pytest.approx(5.0)
     assert cell["math500"]["n"] == 5

@@ -1,6 +1,6 @@
-# ===== Task: math_5seed_a3 (the 5-seed run, 3-agent workflow: MATH-train only) =====
+# ===== Task: math_5seed_a3 (the main setting, 3-agent workflow: MATH-train only) =====
 #
-# The training task of the 3-agent 5-seed run (Table 8 of the paper): the data
+# The training task of the 3-agent models of the main setting (Table 8 of the paper): the data
 # and evaluation suites of math_5seed.yaml, with the three-agent chain
 # (Reasoner, Actor, Verifier) as the team.
 #
@@ -13,7 +13,7 @@ environment:
   sampling_mode: concat        # every problem appears once per epoch; merge_epoch oversamples the smaller source
   reshuffle_each_epoch: true   # reshuffle at the start of every epoch; set false to keep a fixed order
 
-  # Training set: the MATH training split (Table 5, 5-seed run).
+  # Training set: the MATH training split (Table 5, main setting).
   train_datasets:
     - name: "MATH-train"
       path: "data/MATH/train.jsonl"

@@ -1,68 +1,82 @@
 # c3/analysis/rebuild/aggregate_5seed.py
 """
-The 5-seed runs: Table 2 and Table 8 of the paper, and the paired test of Table 10.
+The main setting of the paper: Tables 2, 8, 10, R1, R2, R5 and R7.
 
     python -m c3.analysis.rebuild.aggregate_5seed --results <records root> \
-        --out summary.json [--table tables.md] [--manifest configs/results_keys_v3.json]
+        --out summary.json [--table tables.md] [--manifest configs/results_keys.json]
 
 The paper is "The Trace Is the State: Unbiased Credit Assignment for LLM Agent
-Teams" (arXiv:2603.06859). Its 5-seed runs train each method under 5
-training seeds (`scripts/40_train/paper_train.sh`, `RECIPE=main` for the
-2-agent workflow and `RECIPE=a3` for the 3-agent one) and evaluate every trained
-model once, greedily, under a 512-token generation limit, on MATH500, AIME 2025,
-CMATH and GSM8K (`scripts/70_rebuild/final_eval.py` with one sample per problem
-on every suite).
+Teams" (arXiv:2603.06859). Its main setting trains every method under 5 training
+seeds (`scripts/40_train/paper_train.sh`) and evaluates every trained model once,
+greedily, under a 512-token generation limit, on MATH500, AIME 2025, CMATH and
+GSM8K (`scripts/70_rebuild/final_eval.py` with one sample per problem on every
+suite).
 
 Directory layout, the one `aggregate_e2` reads:
 
     <results>/<arm>/<method>/train_s<k>/eval_s<j>/final_eval_record.json
 
-`arm` is `a2_4b` (the 2-agent workflow, Table 2) or `a3_4b` (the 3-agent
-workflow, Table 8); `method` is `mappo`, `magrpo` or `c3`; `k` is the training
+    arm           recipe           methods
+    a2_4b         main             mappo, magrpo, c3
+                  variants         c3_1x8, c3_4x2, c3_grpmean, c3_8x1
+    a3_4b         a3               mappo, magrpo, c3
+    a2_4b_scale   scale_matched    mappo_c3scale, c3
+
+`method` is the method label of the recipe in lower case and `k` the training
 seed. The protocol has one evaluation per training seed, `eval_s0`. A training
 seed with more than one evaluation record is reduced to the mean of them first,
-and the summary says so.
+and the summary says so. Any part of the tree may be missing: a table is written
+when the runs it is made of are there.
 
 What is computed
 ----------------
-- Per arm, method and benchmark: the mean and the sample standard deviation
-  (one degree of freedom taken off) over the training seeds of the accuracy in
-  percent. The accuracy of a suite is the `accuracy` of the record's suite
-  entry times 100. AIME 2025 is the record's own `AIME25` suite, the 30
-  problems of 2025, not the merged AIME entry.
-- `Avg.`: per training seed, the mean of MATH500, CMATH and GSM8K, then the mean
-  and standard deviation of those over the seeds. AIME 2025 is reported beside
-  the average, not inside it, as in the tables.
-- Table 10, on the 2-agent workflow only: the strongest baseline is the one of
-  MAPPO and MAGRPO with the higher MATH500 mean. C3 minus that baseline is
-  paired by training seed over the seeds both carry, tested against zero with
-  the two-sided paired t test, with the 95 percent t interval of the mean
-  difference, and the 4 raw p values (MATH500, AIME 2025, CMATH, GSM8K) are
-  corrected together by the Holm step-down procedure (`aggregate_e2.holm`,
-  `aggregate_e2.paired_stats`).
+- Tables 2 and 8: per method and benchmark, the mean and the sample standard
+  deviation (one degree of freedom taken off) over the training seeds of the
+  accuracy in percent. The accuracy of a suite is the `accuracy` of the record's
+  suite entry times 100. AIME 2025 is the record's own `AIME25` suite, the 30
+  problems of 2025, not the merged AIME entry. `Avg.` is the mean of MATH500,
+  CMATH and GSM8K taken inside each training seed; AIME 2025 is reported beside
+  the average, not inside it.
+- Table R1: MATH500 on the 2-agent workflow, the mean with the lowest and the
+  highest training seed, for C3, its four variants and the two baselines.
+- Tables 10, R2, R5 and R7: differences between two methods, paired by training
+  seed over the seeds both carry, with the 95 percent t interval of the mean
+  difference and the two-sided paired t test against zero. The p values of one
+  table are corrected together by the Holm step-down procedure
+  (`aggregate_e2.holm`, `aggregate_e2.paired_stats`).
+    - Table 10: C3 minus the strongest baseline, the one of MAPPO and MAGRPO with
+      the higher MATH500 mean, on the 4 benchmarks.
+    - Table R2: on MATH500, C3 minus every other row of Table R1, and every
+      variant that continues from the prefix minus MAGRPO, 9 comparisons.
+    - Table R5: C3 minus MAPPO with the advantage scaling of C3, on the 4
+      benchmarks. The average is tested outside the family.
+    - Table R7: on MATH500, the three comparisons that separate continuation from
+      the leave-one-out baseline, with intervals and no test.
+
+A model that solves no problem of any benchmark diverged in training. Its
+training seed enters no mean and no comparison, and `problems` names it.
 
 What is written
 ---------------
 `--out` is a summary document in the shape every aggregation of this package
 writes: keys named `E2main.<arm>.<bench>.<method>.mean`, and so on, each with
-its value, n (the training seeds behind it), unit and sources.
-Only the keys the `--manifest` defines are written; the default is
-`configs/results_keys_v3.json`, the keys of the paper with no values. Beside the
-keys, a `tables` block carries every number unrounded with the per-seed values
-it came from, and `problems` lists what does not match the protocol: a record at
-more than one sample per problem or at a generation limit other than 512, a
-record of another method or of another workflow than its directory says, a method
-without its 5 training seeds or without one of the 4 benchmarks, and a record of
-the arm that a paired comparison could not use because the seeds of the two
-methods differ.
+its value, n (the training seeds behind it), unit and sources. Only the keys the
+`--manifest` defines are written; the default is `configs/results_keys.json`,
+the keys of the paper with no values. Beside the keys, a `tables` block carries
+every number unrounded with the per-seed values it came from, and `problems`
+lists what does not match the protocol: a record at more than one sample per
+problem or at a generation limit other than 512, a record of another method or
+of another workflow than its directory says, a method without its 5 training
+seeds or without one of the 4 benchmarks, a diverged model, and methods of one
+arm that carry different training seeds.
 
-`--table` writes Tables 2, 8 and 10 as Markdown at the printed precision: one
-decimal for a mean and a standard deviation, two for a difference and its
-interval, and the p value tiers of `summary.format_p`. A row whose number of
+`--table` writes the tables as Markdown at the printed precision: one decimal for
+a mean, a standard deviation and a single training seed, two for a difference and
+its interval, and the p value tiers of `summary.format_p`. A row whose number of
 training seeds is not 5 says how many it has.
 
-The training-token column of Table 8 is not aggregated, and the key table has
-no key for it.
+The training-token column of Table 8 is not aggregated, and the key table has no
+key for it.
 
 A damaged record (it does not parse, its schema is not `c3.final_eval.record/1`,
 it lacks a required field, or it says `ok` is not true) stops the run: nothing
@@ -79,11 +93,12 @@ import os
 import sys
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from .aggregate_e1 import SummaryBuilder
 from .aggregate_e2 import (
     EXIT_BROKEN_RECORDS,
+    ManifestGate,
     _read_record,
     _sample_std,
     _seed_of,
@@ -91,35 +106,64 @@ from .aggregate_e2 import (
     holm,
     paired_stats,
 )
-from .summary import MANIFEST_HELP, RESULTS_KEYS_V3, format_p, load_manifest, source_path
+from .summary import DEFAULT_MANIFEST, MANIFEST_HELP, format_p, load_manifest, source_path
 
 __all__ = [
     "ARMS",
-    "METHODS",
     "METHOD_NAMES",
     "BENCHES",
     "AVG_PARTS",
-    "HOLM_FAMILY",
+    "HOLM_BENCHES",
     "BASELINES",
-    "TESTED_ARM",
+    "VARIANTS",
     "PROTOCOL_K",
     "PROTOCOL_GENERATE_MAX_LEN",
     "scan_records",
     "seed_table",
+    "comparison_plan",
     "build_tables",
     "build_summary_keys",
     "render_markdown",
     "main",
 ]
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+BASELINES = ("mappo", "magrpo")
+#: The rows of Tables 2 and 8, in order.
+TABLE_METHODS = BASELINES + ("c3",)
+#: C3 with the 8 runs of a question arranged or credited differently (Table R1):
+#: the variants that continue from the prefix, then the one that does not.
+CONTINUING = ("c3_1x8", "c3_4x2", "c3_grpmean")
+VARIANTS = CONTINUING + ("c3_8x1",)
 
-#: Arm directory -> the table of the paper it is.
-ARMS = OrderedDict([("a2_4b", "Table 2"), ("a3_4b", "Table 8")])
+METHOD_NAMES = {
+    "mappo": "MAPPO",
+    "magrpo": "MAGRPO",
+    "c3": "C3",
+    "c3_1x8": "1 x 8 tree",
+    "c3_4x2": "4 x 2 tree",
+    "c3_grpmean": "group-mean baseline",
+    "c3_8x1": "no continuation",
+    "mappo_c3scale": "MAPPO with the advantage scaling of C3",
+}
 
-#: Method directories, in the row order of the tables.
-METHODS = ("mappo", "magrpo", "c3")
-METHOD_NAMES = {"mappo": "MAPPO", "magrpo": "MAGRPO", "c3": "C3"}
+
+class Arm(NamedTuple):
+    """One arm directory: its workflow, its method directories, and the task its models are evaluated on."""
+
+    workflow: str
+    methods: Tuple[str, ...]
+    task: str
+
+
+MAIN_ARM = "a2_4b"
+SCALE_ARM = "a2_4b_scale"
+ARMS = OrderedDict([
+    (MAIN_ARM, Arm("2-agent", TABLE_METHODS + VARIANTS, "math_final_eval")),
+    ("a3_4b", Arm("3-agent", TABLE_METHODS, "math_final_eval_a3")),
+    (SCALE_ARM, Arm("2-agent", ("mappo_c3scale", "c3"), "math_final_eval")),
+])
+#: The arms whose rows are a table of means, and the table.
+MEAN_TABLES = OrderedDict([(MAIN_ARM, "Table 2"), ("a3_4b", "Table 8")])
 
 #: Bench segment of a key -> (suite of the evaluation record, column title), in
 #: the column order of Tables 2 and 8.
@@ -134,18 +178,13 @@ BENCHES = OrderedDict([
 AVG_BENCH = "avg3"
 AVG_PARTS = ("math500", "cmath", "gsm8k")
 
-#: Table 10: the four benchmarks tested as one family, on the 2-agent workflow.
-HOLM_FAMILY = ("math500", "aime25", "cmath", "gsm8k")
-BASELINES = ("mappo", "magrpo")
-TESTED_ARM = "a2_4b"
+#: The four benchmarks one method is tested on against another as one family.
+HOLM_BENCHES = ("math500", "aime25", "cmath", "gsm8k")
 
-#: The evaluation of the 5-seed runs: one greedy sample per problem, 512 tokens.
+#: The evaluation of the main setting: one greedy sample per problem, 512 tokens.
 PROTOCOL_K = 1
 PROTOCOL_GENERATE_MAX_LEN = 512
-#: The training seeds of every method of the 5-seed runs.
 PROTOCOL_TRAIN_SEEDS = 5
-#: Arm directory -> the task files a record of that arm may have been evaluated on.
-ARM_TASKS = {"a2_4b": ("math_final_eval",), "a3_4b": ("math_final_eval_a3",)}
 
 EXPERIMENT = "E2main"
 SCRIPT = "c3.analysis.rebuild.aggregate_5seed"
@@ -170,7 +209,7 @@ class _Notes:
 def scan_records(results_root: str, *, stream=None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """(runs, broken): every readable record under the tree, and the damaged ones.
 
-    A run is {arm, method, train_seed, eval_seed, path, accuracy_pct, k,
+    A run is {arm, method, train_seed, eval_seed, path, accuracy_pct, diverged, k,
     generate_max_len, record_method, record_task}; `accuracy_pct` maps a bench
     segment to percent and holds the benches the record carries, and the last two
     are what the record itself says it evaluated. Directories this layout does not
@@ -185,12 +224,12 @@ def scan_records(results_root: str, *, stream=None) -> Tuple[List[Dict[str, Any]
     broken: List[Dict[str, Any]] = []
     for arm in _subdirs(results_root):
         if arm not in ARMS:
-            notes.note("ignored: %s is not an arm of the 5-seed runs" % source_path(os.path.join(results_root, arm)))
+            notes.note("ignored: %s is not an arm of the main setting" % source_path(os.path.join(results_root, arm)))
             continue
         for method in _subdirs(os.path.join(results_root, arm)):
-            if method not in METHODS:
-                notes.note("ignored: %s is not a method of the 5-seed runs"
-                           % source_path(os.path.join(results_root, arm, method)))
+            if method not in ARMS[arm].methods:
+                notes.note("ignored: %s is not a method of the arm %s"
+                           % (source_path(os.path.join(results_root, arm, method)), arm))
                 continue
             method_dir = os.path.join(results_root, arm, method)
             for train_name in _subdirs(method_dir):
@@ -222,6 +261,7 @@ def scan_records(results_root: str, *, stream=None) -> Tuple[List[Dict[str, Any]
                         "eval_seed": int(eval_seed),
                         "path": source_path(path),
                         "accuracy_pct": accuracy,
+                        "diverged": not any(accuracy.values()),
                         "k": ks,
                         "generate_max_len": record.get("generate_max_len"),
                         "record_method": record.get("method"),
@@ -252,26 +292,24 @@ def _accuracies(record: Mapping[str, Any]) -> Tuple[Dict[str, float], Dict[str, 
 def seed_table(runs: Sequence[Mapping[str, Any]]) -> Dict[Tuple[str, str, str], Dict[int, float]]:
     """(arm, method, bench) -> {training seed: percent}, with `avg3` per seed.
 
-    A training seed evaluated more than once is the mean of its evaluations.
+    A training seed evaluated more than once is the mean of its evaluations, and a
+    diverged model is left out.
     """
     by_eval: Dict[Tuple[str, str, str], Dict[int, List[float]]] = {}
     for run in runs:
+        if run["diverged"]:
+            continue
         for bench, value in run["accuracy_pct"].items():
             by_eval.setdefault((run["arm"], run["method"], bench), {}).setdefault(run["train_seed"], []).append(value)
     table: Dict[Tuple[str, str, str], Dict[int, float]] = {}
     for cell, by_seed in by_eval.items():
         table[cell] = {seed: sum(values) / len(values) for seed, values in by_seed.items()}
 
-    for arm in ARMS:
-        for method in METHODS:
-            parts = [table.get((arm, method, bench), {}) for bench in AVG_PARTS]
-            if not all(parts):
-                continue
-            seeds = sorted(set.intersection(*[set(part) for part in parts]))
-            if seeds:
-                table[(arm, method, AVG_BENCH)] = {
-                    seed: sum(part[seed] for part in parts) / len(parts) for seed in seeds
-                }
+    for arm, method in sorted({(arm, method) for arm, method, _bench in table}):
+        parts = [table.get((arm, method, bench), {}) for bench in AVG_PARTS]
+        seeds = sorted(set.intersection(*[set(part) for part in parts]))
+        if seeds:
+            table[(arm, method, AVG_BENCH)] = {seed: sum(part[seed] for part in parts) / len(parts) for seed in seeds}
     return table
 
 
@@ -285,66 +323,103 @@ def _cell(by_seed: Mapping[int, float]) -> Dict[str, Any]:
     return {
         "mean": sum(values) / len(values),
         "std": _sample_std(values),
+        "min": min(values),
+        "max": max(values),
         "n": len(values),
         "per_seed": {str(seed): by_seed[seed] for seed in sorted(by_seed)},
     }
 
 
-def _significance(table: Mapping[Tuple[str, str, str], Mapping[int, float]]) -> Optional[Dict[str, Any]]:
-    """Table 10: C3 minus the strongest baseline on the 2-agent workflow, or None."""
-    ranked = []
+class Comparison(NamedTuple):
+    """`left` minus `right` on one benchmark, and what is said about its p value.
+
+    `test` is "holm" when the p value is corrected together with the others of its
+    table, "raw" when it is reported as it is, and "none" when the table reports
+    the interval only.
+    """
+
+    left: str
+    right: str
+    bench: str
+    test: str = "holm"
+
+
+def comparison_plan(best: Optional[str]) -> "OrderedDict[str, Tuple[str, List[Comparison]]]":
+    """Table of the paper -> (its arm, its comparisons), in row order. `best` is the strongest baseline."""
+    plan: "OrderedDict[str, Tuple[str, List[Comparison]]]" = OrderedDict()
+    if best is not None:
+        plan["Table 10"] = (MAIN_ARM, [Comparison("c3", best, bench) for bench in HOLM_BENCHES])
+    plan["Table R2"] = (MAIN_ARM, [Comparison("c3", row, "math500") for row in VARIANTS + ("magrpo", "mappo")]
+                        + [Comparison(row, "magrpo", "math500") for row in CONTINUING])
+    plan["Table R5"] = (SCALE_ARM, [Comparison("c3", "mappo_c3scale", bench) for bench in HOLM_BENCHES]
+                        + [Comparison("c3", "mappo_c3scale", AVG_BENCH, "raw")])
+    plan["Table R7"] = (MAIN_ARM, [Comparison("c3_grpmean", "c3_8x1", "math500", "none"),
+                                   Comparison("c3_1x8", "c3_8x1", "math500", "none"),
+                                   Comparison("c3", "c3_grpmean", "math500", "none")])
+    return plan
+
+
+def _strongest_baseline(table: Mapping[Tuple[str, str, str], Mapping[int, float]]) -> Optional[str]:
+    """The baseline of the main arm with the higher MATH500 mean, or None when there is none."""
+    means = {}
     for method in BASELINES:
-        cell = table.get((TESTED_ARM, method, "math500"))
+        cell = table.get((MAIN_ARM, method, "math500"))
         if cell:
-            ranked.append((-(sum(cell.values()) / len(cell)), method))
-    if not ranked or not table.get((TESTED_ARM, "c3", "math500")):
-        return None
-    ranked.sort()
-    best = ranked[0][1]
+            means[method] = sum(cell.values()) / len(cell)
+    return max(means, key=lambda method: means[method]) if means else None
 
-    rows: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-    for bench in HOLM_FAMILY:
-        c3 = table.get((TESTED_ARM, "c3", bench), {})
-        base = table.get((TESTED_ARM, best, bench), {})
-        shared = sorted(seed for seed in c3 if seed in base)
-        if not shared:
+
+def _compare(table: Mapping[Tuple[str, str, str], Mapping[int, float]], arm: str,
+             comparisons: Sequence[Comparison]) -> List[Dict[str, Any]]:
+    """The rows of one table of paired differences. A pair with no training seed in common has no row."""
+    rows = []
+    for left, right, bench, test in comparisons:
+        a, b = table.get((arm, left, bench), {}), table.get((arm, right, bench), {})
+        seeds = sorted(set(a) & set(b))
+        if not seeds:
             continue
-        pair = paired_stats([c3[s] for s in shared], [base[s] for s in shared])
-        pair["seeds"] = shared
-        rows[bench] = pair
+        row = paired_stats([a[s] for s in seeds], [b[s] for s in seeds])
+        if test == "none":
+            row["p"] = None
+        row.update(arm=arm, left=left, right=right, bench=bench, test=test, seeds=seeds, p_holm=None,
+                   lowest_minus_highest=min(a[s] for s in seeds) - max(b[s] for s in seeds))
+        rows.append(row)
+    family = [row for row in rows if row["test"] == "holm" and row["p"] is not None]
+    for row, corrected in zip(family, holm([row["p"] for row in family])):
+        row.update(p_holm=corrected, holm_family_size=len(family))
+    return rows
 
-    family = [bench for bench, pair in rows.items() if pair.get("p") is not None]
-    corrected = dict(zip(family, holm([rows[bench]["p"] for bench in family])))
-    for bench, pair in rows.items():
-        pair["p_holm"] = corrected.get(bench)
-        pair["holm_family_size"] = len(family)
-    return {"arm": TESTED_ARM, "strongest_baseline": best, "benches": rows}
 
+def build_tables(runs: Sequence[Mapping[str, Any]], *, stream=None) -> Dict[str, Any]:
+    """Every number of the tables, unrounded, with what it was computed from.
 
-def build_tables(runs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Every number of Tables 2, 8 and 10, unrounded, with what it was computed from."""
+    `rows` maps an arm to its methods and their cells, `comparisons` a table of the
+    paper to its paired differences. A table of differences that lacks one of its
+    methods is left out, with a line on stderr that names it.
+    """
     table = seed_table(runs)
-    out: Dict[str, Any] = OrderedDict()
-    for arm, paper_table in ARMS.items():
-        rows: "OrderedDict[str, Any]" = OrderedDict()
-        for method in METHODS:
-            cells: "OrderedDict[str, Any]" = OrderedDict()
-            for bench in list(BENCHES) + [AVG_BENCH]:
-                by_seed = table.get((arm, method, bench))
-                if by_seed:
-                    cells[bench] = _cell(by_seed)
+    rows: Dict[str, Any] = OrderedDict()
+    for arm, spec in ARMS.items():
+        for method in spec.methods:
+            cells = OrderedDict((bench, _cell(table[(arm, method, bench)]))
+                                for bench in [*BENCHES, AVG_BENCH] if table.get((arm, method, bench)))
             if cells:
-                rows[method] = cells
-        if rows:
-            out[arm] = {"paper": paper_table, "rows": rows}
-    significance = _significance(table)
-    if significance is not None:
-        out["significance"] = dict(significance, paper="Table 10")
-    return out
+                rows.setdefault(arm, OrderedDict())[method] = cells
+
+    best = _strongest_baseline(table)
+    comparisons: Dict[str, Any] = OrderedDict()
+    for name, (arm, wanted) in comparison_plan(best).items():
+        lacking = sorted({method for pair in wanted for method in pair[:2]} - set(rows.get(arm, ())))
+        if lacking:
+            print("[aggregate_5seed] %s is not written: %s has no record of %s" % (name, arm, ", ".join(lacking)),
+                  file=stream if stream is not None else sys.stderr)
+            continue
+        comparisons[name] = _compare(table, arm, wanted)
+    return {"rows": rows, "strongest_baseline": best, "comparisons": comparisons}
 
 
 def protocol_problems(runs: Sequence[Mapping[str, Any]]) -> List[str]:
-    """Where the records are not the 5-seed runs: one line per mismatch."""
+    """Where the records are not the main setting: one line per mismatch."""
     problems: List[str] = []
     seeds: Dict[Tuple[str, str], set] = {}
     benches: Dict[Tuple[str, str], set] = {}
@@ -352,24 +427,27 @@ def protocol_problems(runs: Sequence[Mapping[str, Any]]) -> List[str]:
         cell = (run["arm"], run["method"])
         seeds.setdefault(cell, set()).add(run["train_seed"])
         benches.setdefault(cell, set()).update(run["accuracy_pct"])
+        if run["diverged"]:
+            problems.append("%s: no problem of any benchmark is solved; the model diverged in training and "
+                            "its seed is left out" % run["path"])
         said = str(run.get("record_method") or "")
         if said.lower() != run["method"]:
             problems.append("%s: the record says method %r, its directory says %s"
                             % (run["path"], said, run["method"]))
-        task = str(run.get("record_task") or "")
-        if task and Path(task).stem not in ARM_TASKS[run["arm"]]:
+        task = Path(str(run.get("record_task") or "")).stem
+        if task and task != ARMS[run["arm"]].task:
             problems.append("%s: the record was evaluated on the task %s, the %s arm uses %s"
-                            % (run["path"], Path(task).stem, run["arm"], " or ".join(ARM_TASKS[run["arm"]])))
+                            % (run["path"], task, run["arm"], ARMS[run["arm"]].task))
         off_k = sorted(bench for bench, k in run["k"].items() if k != PROTOCOL_K)
         if off_k:
             problems.append("%s: %s evaluated at k != %d (greedy is one sample per problem)"
                             % (run["path"], ", ".join(off_k), PROTOCOL_K))
         if run.get("generate_max_len") != PROTOCOL_GENERATE_MAX_LEN:
-            problems.append("%s: generation limit %r, the 5-seed runs use %d"
+            problems.append("%s: generation limit %r, the main setting uses %d"
                             % (run["path"], run.get("generate_max_len"), PROTOCOL_GENERATE_MAX_LEN))
     for (arm, method), have in sorted(seeds.items()):
         if len(have) != PROTOCOL_TRAIN_SEEDS:
-            problems.append("%s/%s: %d training seed(s), the 5-seed runs have %d"
+            problems.append("%s/%s: %d training seed(s), the main setting has %d"
                             % (arm, method, len(have), PROTOCOL_TRAIN_SEEDS))
         lacking = [bench for bench in BENCHES if bench not in benches[(arm, method)]]
         if lacking:
@@ -387,7 +465,8 @@ def protocol_problems(runs: Sequence[Mapping[str, Any]]) -> List[str]:
 
 
 def _sources(runs: Sequence[Mapping[str, Any]], arm: str, methods: Sequence[str]) -> List[str]:
-    return sorted({run["path"] for run in runs if run["arm"] == arm and run["method"] in methods})
+    return sorted({run["path"] for run in runs
+                   if run["arm"] == arm and run["method"] in methods and not run["diverged"]})
 
 
 def _multi_eval_note(runs: Sequence[Mapping[str, Any]], arm: str, method: str) -> str:
@@ -402,62 +481,71 @@ def _multi_eval_note(runs: Sequence[Mapping[str, Any]], arm: str, method: str) -
         ", ".join(str(s) for s in many))
 
 
-def build_summary_keys(builder: SummaryBuilder, runs: Sequence[Mapping[str, Any]],
+def build_summary_keys(gate: ManifestGate, runs: Sequence[Mapping[str, Any]],
                        tables: Mapping[str, Any]) -> None:
-    """Add the paper's keys to `builder`, which refuses the ones the manifest lacks."""
-    for arm in ARMS:
-        block = tables.get(arm)
-        if not block:
-            continue
-        workflow = "2-agent" if arm == "a2_4b" else "3-agent"
-        for method, cells in block["rows"].items():
+    """Offer every number of `tables` to `gate`, which writes the ones the manifest has a key for."""
+    for arm, rows in tables["rows"].items():
+        for method, cells in rows.items():
             sources = _sources(runs, arm, [method])
             tail = _multi_eval_note(runs, arm, method)
             for bench, cell in cells.items():
                 what = ("mean of MATH500, CMATH and GSM8K taken inside each seed"
                         if bench == AVG_BENCH else "greedy accuracy")
                 base = "%s.%s.%s.%s" % (EXPERIMENT, arm, bench, method)
-                builder.add(base + ".mean", cell["mean"], n=cell["n"], source=sources,
-                            note="%s, %s workflow, mean over %d training seed(s)%s"
-                                 % (what, workflow, cell["n"], tail))
-                if cell["std"] is not None:
-                    builder.add(base + ".std", cell["std"], n=cell["n"], source=sources,
-                                note="sample standard deviation over the training seeds%s" % tail)
+                for stat, said in (("mean", "mean over %d training seed(s)" % cell["n"]),
+                                   ("std", "sample standard deviation over the training seeds"),
+                                   ("min", "lowest training seed"), ("max", "highest training seed")):
+                    if cell[stat] is not None:
+                        gate.add("%s.%s" % (base, stat), cell[stat], n=cell["n"], source=sources,
+                                 note="%s, %s workflow, %s%s" % (what, ARMS[arm].workflow, said, tail))
 
-    significance = tables.get("significance")
-    if not significance:
-        return
-    arm = significance["arm"]
-    best = significance["strongest_baseline"]
-    sources = _sources(runs, arm, ["c3", best])
-    seeds_n = len(tables[arm]["rows"].get(best, {}).get("math500", {}).get("per_seed", {}))
-    builder.add("%s.%s.strongest_baseline.name" % (EXPERIMENT, arm), METHOD_NAMES[best], n=max(1, seeds_n),
-                source=sources, note="the baseline with the higher MATH500 mean over the training seeds")
-    for bench, pair in significance["benches"].items():
-        base = "%s.%s.%s.c3_minus_best" % (EXPERIMENT, arm, bench)
-        count = int(pair["n"])
-        tail = "C3 minus %s, paired over training seeds %s" % (
-            METHOD_NAMES[best], ", ".join(str(s) for s in pair["seeds"]))
-        builder.add(base + ".diff", pair["diff"], n=count, source=sources, note=tail)
-        if pair["ci_lo"] is not None:
-            builder.add(base + ".ci_lo", pair["ci_lo"], n=count, source=sources,
-                        note="lower 95 percent t bound; " + tail)
-            builder.add(base + ".ci_hi", pair["ci_hi"], n=count, source=sources,
-                        note="upper 95 percent t bound; " + tail)
-        raw = format_p(pair.get("p"))
-        if raw is not None:
-            builder.add(base + ".p", raw, n=count, source=sources,
-                        note="two-sided paired t test, raw p = %.6g; %s" % (pair["p"], tail))
-        adjusted = format_p(pair.get("p_holm"))
-        if adjusted is not None:
-            builder.add(base + ".p_holm", adjusted, n=count, source=sources,
-                        note="Holm over the %d benchmarks, corrected p = %.6g; %s"
-                             % (pair["holm_family_size"], pair["p_holm"], tail))
+    best = tables["strongest_baseline"]
+    if best is not None:
+        gate.add("%s.%s.strongest_baseline.name" % (EXPERIMENT, MAIN_ARM), METHOD_NAMES[best],
+                 n=tables["rows"][MAIN_ARM][best]["math500"]["n"], source=_sources(runs, MAIN_ARM, [best]),
+                 note="the baseline with the higher MATH500 mean over the training seeds")
+
+    for name, rows in tables["comparisons"].items():
+        for row in rows:
+            base = "%s.%s.%s.%s_minus_%s" % (EXPERIMENT, row["arm"], row["bench"], row["left"],
+                                             "best" if name == "Table 10" else row["right"])
+            if base + ".diff" in gate.builder.keys:
+                continue  # Tables R2 and R7 share a comparison
+            sources = _sources(runs, row["arm"], [row["left"], row["right"]])
+            tail = "%s, %s, paired over training seeds %s" % (
+                name, _pair_name(row), ", ".join(str(s) for s in row["seeds"]))
+            values = [("diff", row["diff"], ""),
+                      ("ci_lo", row["ci_lo"], "lower 95 percent t bound; "),
+                      ("ci_hi", row["ci_hi"], "upper 95 percent t bound; "),
+                      ("lowest_minus_highest", row["lowest_minus_highest"],
+                       "the lowest training seed of the first minus the highest of the second; ")]
+            if row["p"] is not None:
+                values.append(("p", format_p(row["p"]), "two-sided paired t test, raw p = %.6g; " % row["p"]))
+            if row["p_holm"] is not None:
+                values.append(("p_holm", format_p(row["p_holm"]), "Holm over %d comparisons, corrected p = %.6g; "
+                               % (row["holm_family_size"], row["p_holm"])))
+            for stat, value, said in values:
+                if value is not None:
+                    gate.add("%s.%s" % (base, stat), value, n=int(row["n"]), source=sources, note=said + tail)
 
 
 # ---------------------------------------------------------------------------
 # Markdown
 # ---------------------------------------------------------------------------
+
+
+def _pair_name(row: Mapping[str, Any]) -> str:
+    return "%s minus %s" % (METHOD_NAMES[row["left"]], METHOD_NAMES[row["right"]])
+
+
+def _bench_title(bench: str) -> str:
+    return "Avg." if bench == AVG_BENCH else BENCHES[bench][1]
+
+
+def _off_protocol(counts: Sequence[int]) -> str:
+    """What a row whose number of training seeds is not the protocol's adds to its name."""
+    counts = sorted(set(counts))
+    return "" if counts == [PROTOCOL_TRAIN_SEEDS] else " (n = %s)" % ", ".join(str(c) for c in counts)
 
 
 def _mean_std(cell: Optional[Mapping[str, Any]]) -> str:
@@ -468,49 +556,64 @@ def _mean_std(cell: Optional[Mapping[str, Any]]) -> str:
     return "%.1f \u00b1 %.1f" % (cell["mean"], cell["std"])
 
 
-def _signed(value: Optional[float]) -> str:
-    return "" if value is None else "%+.2f" % value
+def _markdown(caption: str, header: Sequence[str], rows: Sequence[Sequence[str]]) -> List[str]:
+    return [caption, "", "| " + " | ".join(header) + " |", "|---" * len(header) + "|",
+            *("| " + " | ".join(row) + " |" for row in rows), ""]
+
+
+def _difference_rows(rows: Sequence[Mapping[str, Any]], label) -> List[List[str]]:
+    out = []
+    for row in rows:
+        interval = "%+.2f to %+.2f" % (row["ci_lo"], row["ci_hi"]) if row["ci_lo"] is not None else ""
+        out.append([label(row) + _off_protocol([row["n"]]), "%+.2f" % row["diff"], interval,
+                    *("p %s" % format_p(row[p]) if row[p] is not None else "" for p in ("p", "p_holm"))])
+    return out
 
 
 def render_markdown(tables: Mapping[str, Any]) -> str:
-    """Tables 2, 8 and 10 at the precision the paper prints them."""
+    """The tables at the precision the paper prints them."""
     lines: List[str] = []
-    for arm, paper_table in ARMS.items():
-        block = tables.get(arm)
-        if not block:
-            continue
-        workflow = "2-agent" if arm == "a2_4b" else "3-agent"
-        lines.append("%s: the 5-seed run on the %s workflow, greedy accuracy (%%), mean \u00b1 std over "
-                     "training seeds. Avg. is the mean of MATH500, CMATH and GSM8K." % (paper_table, workflow))
-        lines.append("")
-        titles = [title for _suite, title in BENCHES.values()] + ["Avg."]
-        lines.append("| Method | " + " | ".join(titles) + " |")
-        lines.append("|---" * (len(titles) + 1) + "|")
-        for method, cells in block["rows"].items():
-            row = [_mean_std(cells.get(bench)) for bench in list(BENCHES) + [AVG_BENCH]]
-            counts = sorted({cell["n"] for cell in cells.values()})
-            off = "" if counts == [PROTOCOL_TRAIN_SEEDS] else " (n = %s)" % ", ".join(str(c) for c in counts)
-            lines.append("| %s%s | %s |" % (METHOD_NAMES[method], off, " | ".join(row)))
-        lines.append("")
+    for arm, name in MEAN_TABLES.items():
+        cells = {method: tables["rows"].get(arm, {}).get(method) for method in TABLE_METHODS}
+        benches = [*BENCHES, AVG_BENCH]
+        rows = [[METHOD_NAMES[method] + _off_protocol([cell["n"] for cell in row.values()]),
+                 *(_mean_std(row.get(bench)) for bench in benches)] for method, row in cells.items() if row]
+        if rows:
+            lines += _markdown(
+                "%s: the main setting on the %s workflow, greedy accuracy (%%), mean \u00b1 std over training "
+                "seeds. Avg. is the mean of MATH500, CMATH and GSM8K." % (name, ARMS[arm].workflow),
+                ["Method", *(_bench_title(bench) for bench in benches)], rows)
 
-    significance = tables.get("significance")
-    if significance:
-        best = METHOD_NAMES[significance["strongest_baseline"]]
-        lines.append("Table 10: the 5-seed run, paired differences, C3 minus %s, in points, with 95%% "
-                     "intervals and raw and Holm-corrected p values over the training seeds." % best)
-        lines.append("")
-        lines.append("| Benchmark | Difference | 95% interval | Raw | Holm |")
-        lines.append("|---|---|---|---|---|")
-        for bench, pair in significance["benches"].items():
-            interval = ("%s to %s" % (_signed(pair["ci_lo"]), _signed(pair["ci_hi"]))
-                        if pair["ci_lo"] is not None else "")
-            raw = format_p(pair.get("p"))
-            adjusted = format_p(pair.get("p_holm"))
-            off = "" if pair["n"] == PROTOCOL_TRAIN_SEEDS else " (n = %d)" % pair["n"]
-            lines.append("| %s%s | %s | %s | %s | %s |" % (
-                BENCHES[bench][1], off, _signed(pair["diff"]), interval,
-                "p %s" % raw if raw else "", "p %s" % adjusted if adjusted else ""))
-        lines.append("")
+    main_rows = tables["rows"].get(MAIN_ARM, {})
+    if any(method in main_rows for method in VARIANTS):
+        rows = []
+        for method in ("c3",) + VARIANTS + ("magrpo", "mappo"):
+            cell = main_rows.get(method, {}).get("math500")
+            if cell:
+                name = METHOD_NAMES[method] if method in TABLE_METHODS else "C3, " + METHOD_NAMES[method]
+                rows.append([name + _off_protocol([cell["n"]]),
+                             "%.1f [%.1f, %.1f]" % (cell["mean"], cell["min"], cell["max"])])
+        lines += _markdown("Table R1: the main setting on the 2-agent workflow, MATH500 greedy accuracy (%), mean "
+                           "[lowest seed, highest seed].", ["Method", "MATH500"], rows)
+
+    tested = ["Difference", "95% interval", "Raw", "Holm"]
+    comparisons = tables["comparisons"]
+    for name, what, first, label in (
+            ("Table 10", "%s, on the 4 benchmarks", "Benchmark", lambda row: _bench_title(row["bench"])),
+            ("Table R2", "MATH500", "Comparison", _pair_name),
+            ("Table R5", "%s, on the 4 benchmarks, with the average outside the Holm family", "Benchmark",
+             lambda row: _bench_title(row["bench"]))):
+        rows = comparisons.get(name)
+        if rows:
+            what = what % _pair_name(rows[0]) if "%s" in what else what
+            lines += _markdown("%s: the main setting on the 2-agent workflow, paired differences in points, %s, with "
+                               "95%% intervals and raw and Holm-corrected p values over the training seeds."
+                               % (name, what), [first, *tested], _difference_rows(rows, label))
+    if comparisons.get("Table R7"):
+        lines += _markdown("Table R7: the main setting on the 2-agent workflow, paired differences in points, MATH500, "
+                           "with 95% intervals over the training seeds.",
+                           ["Comparison", *tested[:2]],
+                           [row[:3] for row in _difference_rows(comparisons["Table R7"], _pair_name)])
     return "\n".join(lines)
 
 
@@ -522,12 +625,12 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m c3.analysis.rebuild.aggregate_5seed",
-        description="Aggregate the 5-seed runs into Tables 2, 8 and 10.",
+        description="Aggregate the main setting into Tables 2, 8, 10, R1, R2, R5 and R7.",
     )
     ap.add_argument("--results", required=True, help="root of the evaluation records, <arm>/<method>/train_s<k>/eval_s<j>")
     ap.add_argument("--out", required=True, help="summary.json to write")
-    ap.add_argument("--table", default="", help="optional Markdown file for Tables 2, 8 and 10")
-    ap.add_argument("--manifest", default=str(REPO_ROOT / RESULTS_KEYS_V3), help=MANIFEST_HELP)
+    ap.add_argument("--table", default="", help="optional Markdown file for the tables")
+    ap.add_argument("--manifest", default=DEFAULT_MANIFEST, help=MANIFEST_HELP)
     args = ap.parse_args(argv)
 
     try:
@@ -550,7 +653,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     builder = SummaryBuilder(EXPERIMENT, SCRIPT, manifest,
                              extra={"results_root": source_path(args.results)})
-    build_summary_keys(builder, runs, tables)
+    build_summary_keys(ManifestGate(builder), runs, tables)
     builder.extra["tables"] = tables
     builder.extra["problems"] = problems
     builder.write(args.out)

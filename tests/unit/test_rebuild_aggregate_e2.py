@@ -719,7 +719,7 @@ def test_an_arm_directory_that_does_not_exist_is_not_an_error(tmp_path):
     manifest = json.load(open(write_manifest(tmp_path), encoding="utf-8"))
 
     keys = a2.build_e2_summary(root, manifest).payload()["keys"]
-    assert not [key for key in keys if key.startswith("E2.a3_4b.")]
+    assert not [key for key in keys if key.startswith("E2.a2_4b_seeds.")]
     assert not [key for key in keys if key.startswith("E2.depth_cost.")]
 
 
@@ -1061,7 +1061,7 @@ def test_the_command_line_writes_a_summary_and_can_be_narrowed_to_one_arm(tmp_pa
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     for eval_seed in range(5):
-        write_run(root, "a3_4b", "c3", 0, eval_seed, suite_values(0.50))
+        write_run(root, "a2_4b_seeds", "c3", 0, eval_seed, suite_values(0.50))
     manifest_path = write_manifest(tmp_path)
     out_path = os.path.join(str(tmp_path), "summary.json")
 
@@ -1072,7 +1072,7 @@ def test_the_command_line_writes_a_summary_and_can_be_narrowed_to_one_arm(tmp_pa
     assert doc["experiment"] == "E2"
     assert doc["generated_by"]["script"] == "c3.analysis.rebuild.aggregate_e2"
     assert doc["replication"]["by_arm"] == {"a2_4b": "interim"}
-    assert not [key for key in doc["keys"] if key.startswith("E2.a3_4b.")]
+    assert not [key for key in doc["keys"] if key.startswith("E2.a2_4b_seeds.")]
 
     assert a2.main(["--results", root, "--manifest", manifest_path, "--out", out_path,
                     "--arm", "nonsense"]) == 2

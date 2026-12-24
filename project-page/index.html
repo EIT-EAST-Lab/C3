@@ -165,7 +165,7 @@ Scored against a reference of 16 fresh continuations that shares none of its rol
           </p>
         </div>
         <figure class="table-panel">
-          <p class="table-title">The 5-seed run (Table 2 of the paper):</p>
+          <p class="table-title">The main setting (Table 2 of the paper):</p>
           <div class="table-scroll">
             <table class="results-table">
               <thead>
@@ -208,8 +208,8 @@ RECIPE=a3   bash scripts/40_train/paper_train.sh  # Table 8</code></pre>
             <h3>Core paths</h3>
             <ul>
               <li><code>c3/credit/</code> and <code>openrlhf/trainer/ppo_utils/experience_maker.py</code> for the credit computation</li>
-              <li><code>c3/utils/paper_train_contract.py</code> for the three training recipes</li>
-              <li><code>scripts/70_rebuild/</code> for the evaluation and the measurements of Sections 3 and 4, mapped to the paper's tables in its <a href="https://github.com/EIT-EAST-Lab/C3/blob/main/scripts/70_rebuild/README.md">README</a></li>
+              <li><code>c3/utils/paper_train_contract.py</code> for the training recipes, one per trained table</li>
+              <li><code>scripts/70_rebuild/</code> for the evaluation and the measurements, mapped to the paper's tables in its <a href="https://github.com/EIT-EAST-Lab/C3/blob/main/scripts/70_rebuild/README.md">README</a></li>
               <li><code>bash scripts/90_audit/release_gate.sh</code> for the CPU release gate</li>
             </ul>
           </article>

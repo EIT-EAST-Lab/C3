@@ -2,8 +2,7 @@
 """Command line aggregation for E3a, the ablation bias map.
 
     python -m c3.analysis.rebuild.aggregate_e3a \
-        --results results/E3a --manifest configs/results_keys_v3.json \
-        --out results/E3a/summary.json [--extractor math]
+        --results results/E3a --out results/E3a/summary.json [--extractor math]
 
 Directory layout:
 
@@ -25,8 +24,7 @@ kept as an explicit option, but it is a placeholder implementation, for tests:
 it reads only a balanced \boxed{...} and on the real buckets it finds nothing on
 about half the downstream outputs.
 
-This script does not touch `manifest.json`. It reads the key names from it,
-refuses any key the manifest does not have, and never writes a verdict key.
+Only the keys the `--manifest` defines are written, and never a verdict key.
 """
 
 from __future__ import annotations
@@ -50,7 +48,7 @@ from c3.analysis.rebuild.influence import (
     source_path,
     write_summary,
 )
-from c3.analysis.rebuild.summary import MANIFEST_HELP
+from c3.analysis.rebuild.summary import DEFAULT_MANIFEST, MANIFEST_HELP
 
 EXTRACTORS: Dict[str, Callable[[str], Optional[str]]] = {
     "math": math_extractor,
@@ -165,8 +163,7 @@ def run(
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Aggregate E3a into summary.json")
     ap.add_argument("--results", required=True, help="the E3a results directory")
-    ap.add_argument("--manifest", required=True,
-                    help=MANIFEST_HELP)
+    ap.add_argument("--manifest", default=DEFAULT_MANIFEST, help=MANIFEST_HELP)
     ap.add_argument("--out", required=True, help="where summary.json is written")
     ap.add_argument("--extractor", default=DEFAULT_EXTRACTOR, choices=sorted(EXTRACTORS),
                     help="answer extractor: math is the repository parser plus its expression "

@@ -8,8 +8,49 @@ in its first paragraph.
 
 ## [Unreleased]
 
+**This release covers the seven tables the ICLR 2027 version of the paper adds (R1 to
+R7), and renames things on the way.** A prepared `data/` directory needs
+`python scripts/10_data/prepare_code.py --out_dir data --overwrite 1` once, because the
+MBPP rows change. `configs/results_keys_v3.json` is now `configs/results_keys.json`, the
+`tables` block of `aggregate_5seed` has another shape, and three names of
+`c3.utils.paper_train_contract` are gone; each is below.
+
+### Added
+
+- Training recipes for the variants of C3 (`RECIPE=variants`, Table R1), for MAPPO with
+  C3's advantage scaling (`scale_matched`, Table R5) and for the long-generation setting
+  under five training seeds (`long_seeds`, Table R4). A recipe names its methods by
+  label, an algorithm alone or with a variant (`C3_1X8`, `MAPPO_C3SCALE`), and the
+  evaluation takes the same labels.
+- `aggregate_5seed` writes Tables R1, R2, R5 and R7 beside Tables 2, 8 and 10, and leaves
+  out, by name, a model that diverged in training. `aggregate_e2` writes Table R4 from
+  the arm `a2_4b_seeds`.
+- `c3/analysis/rebuild/e1b_budget.py`: the noise law at 16 times the budget (Table R3)
+  and the budgets of Section 3.
+- `scripts/70_rebuild/e6_cells.py` and `c3/analysis/rebuild/aggregate_e6.py`: credit on a
+  coding and on a search workflow (Appendix B.10, Table R6).
+- A search workflow: `configs/tasks/search.yaml`, two searchers and an answerer on
+  HotpotQA. A role of a roles file may name a tool (`"tool": "search"`); its recorded
+  output is its message with the tool's return, so a continuation reads the returns of
+  its prefix from the record. `scripts/10_data/prepare_search.py` prepares the data, and
+  the `cpu` and `train` extras install `bm25s`.
+- The question pools of the coding and the search measurement ship as id lists,
+  `configs/data/pool_code_ids.json` and `pool_search_ids.json`, like the math pool, and
+  the summaries carry the counts of the probe behind each pool.
+
 ### Changed
 
+- The key table has 475 keys, those of the seven new tables included, and is the default
+  `--manifest` of every aggregation, so their commands no longer name it.
+- `aggregate_5seed`: `tables` holds `rows` (arm, method, benchmark), `strongest_baseline`
+  and `comparisons` (one list per table of the paper). It held one block per arm and a
+  `significance` block.
+- `python -m c3.utils.paper_train_contract args` prints `--marl_algorithm` with the
+  method's flags, and `methods` prints the labels of a recipe.
+- An MBPP problem shows its three tests after the statement, in the wording of the MBPP
+  paper, and an MBPP+ problem the assertion EvalPlus shows: the statement alone does not
+  name the function the tests call. A row keeps the statement in `text`.
+- The documentation calls the runs of Tables 2 and 8 the main setting, as the paper does.
 - `requirements/cpu.lock.txt` raises seven pins to releases without a published
   security advisory: aiohttp, certifi, filelock, multidict, pyasn1, urllib3 and
   yarl. Its header says why transformers stays. `requirements/gpu-paper.lock.txt`
@@ -21,6 +62,22 @@ in its first paragraph.
   Unbiased Credit Assignment for LLM Agent Teams" (arXiv:2603.06859v5): the README,
   the project page and its abstract, the citation files, the social card and the
   headers that name the paper. The BibTeX entry notes the publication at ICLR 2027.
+
+### Fixed
+
+- The code scorer takes the text of the end-of-turn token off a message before it reads
+  the program. A program written without a code fence used to fail on it as a syntax
+  error.
+- An empty or damaged id list of a question pool stops the preparation. It used to be
+  skipped.
+
+### Removed
+
+- `PAPER_TRAIN_METHODS`, `PAPER_TRAIN_METHOD_N_SAMPLES` and `get_paper_train_n_samples`
+  of `c3.utils.paper_train_contract`: a recipe carries its own `methods`, and every
+  method spends `PAPER_TRAIN_BUDGET_B` runs per question.
+- The arms and suites of `aggregate_e2` the paper does not report: `a3_4b`, `a2_m2`,
+  `a3_m2`, `a2_code`, `MBPP+` and `MBPP-test`.
 
 ## [0.3.2] - 2026-12-24
 

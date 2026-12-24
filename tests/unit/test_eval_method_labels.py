@@ -7,13 +7,12 @@ way: the caller passes the method name as `--method`,
 the driver passes it through, and the runner turns it into the trainer's
 `--marl_algorithm`.
 
-A supplementary row names a CHECKPOINT of a method rather than a run's final
-model (`magrpo_s250`, MAGRPO's step 250 exported under its own method name), so
-the label gains a suffix the algorithm dispatch never saw before. What is pinned
-here is that the suffix changes the RECORD and not the evaluation: the same
-weights under `MAGRPO` and under `MAGRPO_S250` are evaluated with the same
-algorithm setting, and a label that is not a method at all still falls through
-to `auto` rather than being read as one.
+A label is an algorithm, alone or followed by an underscore and a variant: a
+model trained another way (`C3_1X8`), or a checkpoint of a run rather than its
+final model (`MAGRPO_S250`). What is pinned here is that the variant changes the
+record and not the evaluation: the same weights under `MAGRPO` and under
+`MAGRPO_S250` are evaluated with the same algorithm setting, and a label that
+names no algorithm falls through to `auto` rather than being read as one.
 
     python -m pytest tests/unit/test_eval_method_labels.py -q
 """
@@ -34,6 +33,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import final_eval  # noqa: E402
+
+from c3.utils.paper_train_contract import PAPER_TRAIN_RECIPES  # noqa: E402
 
 FUNCTION = "_infer_alg_from_method"
 
@@ -86,28 +87,25 @@ def test_the_four_method_labels_of_this_round_dispatch_as_they_did(label, expect
     assert infer_alg(label, tmp_path) == expected
 
 
-@pytest.mark.parametrize("label", ["MAGRPO_S250", "magrpo_s250", "MAGRPO_S1", "magrpo_s312"])
-def test_a_checkpoint_label_is_evaluated_as_the_method_it_is_a_checkpoint_of(label, tmp_path):
-    """The whole point of the change: `magrpo_s250` is MAGRPO's weights, so it is
-    evaluated under MAGRPO's algorithm setting. Before this it fell through to
-    `auto`, which is a different setting than the label claims."""
-    assert infer_alg(label, tmp_path) == "magrpo"
-
-
 @pytest.mark.parametrize("label,expected", [
-    ("C3_S250", "c3"),
-    ("MAPPO_S100", "mappo"),
-    ("SFT_S0", "none"),
+    ("MAGRPO_S250", "magrpo"),
+    ("magrpo_s250", "magrpo"),
+    ("C3_1X8", "c3"),
+    ("C3_GRPMEAN", "c3"),
+    ("MAPPO_C3SCALE", "mappo"),
 ])
-def test_the_suffix_is_stripped_for_every_method_and_not_just_magrpo(label, expected, tmp_path):
+def test_a_label_with_a_variant_is_evaluated_as_its_algorithm(label, expected, tmp_path):
     assert infer_alg(label, tmp_path) == expected
 
 
-@pytest.mark.parametrize("label", ["CCPO", "PPO1A", "NONSENSE", "MAGRPO_STEP250",
-                                   "MAGRPO_S", "MAGRPOS250"])
-def test_a_label_that_is_not_a_method_still_falls_through(label, tmp_path):
-    """The other half. Only `_s<digits>` is a checkpoint suffix, so a label that
-    merely looks like one is not quietly read as a method it is not."""
+def test_every_method_of_the_training_recipes_is_evaluated_as_the_algorithm_it_was_trained_by(tmp_path):
+    for name, recipe in PAPER_TRAIN_RECIPES.items():
+        for method, settings in recipe.per_method.items():
+            assert infer_alg(method, tmp_path) == settings["--marl_algorithm"].value, (name, method)
+
+
+@pytest.mark.parametrize("label", ["CCPO", "PPO1A", "NONSENSE", "NONSENSE_S250", "MAGRPOS250"])
+def test_a_label_that_names_no_algorithm_falls_through(label, tmp_path):
     assert infer_alg(label, tmp_path) == "auto"
 
 
