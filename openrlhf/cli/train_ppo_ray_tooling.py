@@ -1254,10 +1254,10 @@ def normalize_args(args) -> Dict[str, object]:
             args.rollout_generator_cls = _MAS_ROLLOUT_GENERATOR_CLS
             print(f"[Info] --c3_task detected; auto-setting --rollout_generator_cls={_MAS_ROLLOUT_GENERATOR_CLS}")
 
-        if bool(getattr(args, "use_env_reward", False)) and str(getattr(args, "c3_env_name", "")) in ("MathEnv",):
+        if bool(getattr(args, "use_env_reward", False)) and str(getattr(args, "c3_env_name", "")) in ("MathEnv", "SearchEnv"):
             if getattr(args, "label_key", None) is None:
                 args.label_key = "answer"
-                print("[Info] MathEnv env-reward requires labels; auto-setting --label_key=answer")
+                print(f"[Info] {args.c3_env_name} env-reward requires labels; auto-setting --label_key=answer")
         elif bool(getattr(args, "use_env_reward", False)) and str(getattr(args, "c3_env_name", "")) in ("CodeEnv",):
             if getattr(args, "label_key", None) is not None:
                 print("[Info] CodeEnv env-reward: labels are optional; keeping --label_key as-is.")

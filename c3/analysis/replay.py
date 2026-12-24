@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol, Sequence
 
+from c3.protocol.tools import record_output
 from c3.utils.collision_guard import global_guard
 from c3.utils.context_key import fingerprint, hash63
 
@@ -194,10 +195,16 @@ class ReplayConfig:
 
 @dataclass(frozen=True, slots=True)
 class CandidateResult:
-    """Results for one candidate action under a fixed context."""
+    """Results for one candidate action under a fixed context.
+
+    `continuations[r]` is continuation r as recorded: the recorded output (c3/protocol/tools.py) of the target role,
+    which for a role with a tool is the action with the return of the tool called in that continuation, and of every
+    role after it. `next_actions` holds the next role's recorded outputs.
+    """
     action_text: str
     returns: list[float]
     next_actions: list[str] = field(default_factory=list)
+    continuations: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -272,10 +279,18 @@ class CandidateReuse:
     context hash pins the prefix the target role is answering, which is what
     makes a decision point. question_id is compared as a string, so a source
     that stored it as a JSON number still matches a runner that yields an int.
+
+    `prefixes` maps each question (its id as a string) to the prefix the source
+    recorded for it (restart.role_outputs_prefix): the outputs of the roles
+    before the target role, with their tools' returns. The second run starts
+    from these instead of drawing those roles again (`iter_restart_states`), so
+    at a decision point after the first role the two runs reach the same
+    prefixes, and no tool of the prefix is called again.
     """
 
     source: str
     points: dict[tuple[str, int], ReusedPoint]
+    prefixes: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.points)
@@ -352,14 +367,15 @@ def load_candidate_reuse(
     from c3.analysis.buckets import read_buckets_jsonl
 
     points: dict[tuple[str, int], ReusedPoint] = {}
+    prefixes: dict[str, dict[str, str]] = {}
     for index, row in enumerate(read_buckets_jsonl(str(path))):
         # Counted over buckets, not over file lines: the reader skips blank and
         # commented lines, so a line number here would point at the wrong place.
         where = f"{path} (bucket {index})"
 
+        restart = row.get("restart")
         qid = row.get("question_id")
         if qid is None:
-            restart = row.get("restart")
             if isinstance(restart, Mapping):
                 qid = restart.get("question_id")
         if not isinstance(qid, (str, int)) or str(qid) == "":
@@ -406,12 +422,15 @@ def load_candidate_reuse(
                 f"the decision point it stands for would be ambiguous"
             )
         points[key] = ReusedPoint(texts=texts, requested=requested)
+        prefix = restart.get("role_outputs_prefix") if isinstance(restart, Mapping) else None
+        if isinstance(prefix, Mapping):
+            prefixes[str(qid)] = {str(role): str(text) for role, text in prefix.items()}
 
     if not points:
         raise CandidateReuseError(f"{path}: the reuse source holds no buckets")
 
     label = source_label if source_label else Path(str(path)).name
-    return CandidateReuse(source=str(label), points=points)
+    return CandidateReuse(source=str(label), points=points, prefixes=prefixes)
 
 
 def reuse_meta(reuse: CandidateReuse, n_alternatives_effective: int) -> dict[str, Any]:
@@ -674,8 +693,15 @@ class ReplayRunner:
         limit: int | None,
         seed: int | None = None,
         prefix_decoding: Mapping[str, Any] | None = None,
+        prefixes: Mapping[str, Mapping[str, str]] | None = None,
     ) -> Iterable[RestartState]:
-        """Yield RestartState objects ready for `target_role`."""
+        """Yield RestartState objects ready for `target_role`.
+
+        Each role before the target role is drawn once, and its output is recorded with its tool's return when it has
+        a tool (c3/protocol/tools.py). `prefixes` maps a question id (as a string) to a prefix an earlier run
+        recorded (CandidateReuse.prefixes): a question it holds starts from that prefix as it is, with nothing drawn
+        and no tool called.
+        """
         _ = task, split  # bound via from_cli()
         roles_topo = list(self._roles_topo or [])
         if not roles_topo:
@@ -694,9 +720,10 @@ class ReplayRunner:
             label = item.get("answer")
             dataset_meta = item.get("meta") if isinstance(item, Mapping) else None
 
-            role_outputs: dict[str, str] = {}
+            recorded = (prefixes or {}).get(str(qid))
+            role_outputs: dict[str, str] = dict(recorded or {})
             for role in roles_topo:
-                if role == target_role:
+                if role == target_role or recorded is not None:
                     break
                 prompt = self.prompt_renderer.render_role_prompt(
                     question=question,
@@ -706,7 +733,7 @@ class ReplayRunner:
                     meta={"dataset_meta": dataset_meta},
                 )
                 outs = self.sample_action(prompt, dec, n=1)
-                role_outputs[role] = outs[0] if outs else ""
+                role_outputs[role] = record_output(self.task_spec, role, outs[0] if outs else "")
 
             meta = {
                 "label": label,

@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from c3.task.config import RoleSpec, TaskSpec, load_task
 from c3.protocol.prompt_render import ancestors_in_topo_order, build_render_context, render_role_prompt
 from c3.protocol.role_graph import RoleGraph
+from c3.protocol.tools import record_output
 from c3.utils.budget_ledger import append_ledger, make_budget_record
 from c3.utils.collision_guard import CollisionGuard
 from c3.utils.context_key import fingerprint, hash63
@@ -877,8 +878,10 @@ class MASRolloutGenerator:
 
                 out_text, prompt_token_ids, out_token_ids = _decode_output_text(out)
 
+                # The role's recorded output, which the roles after it read: its message, with the return of its tool
+                # appended when it has one (c3/protocol/tools.py). The node keeps the message its tokens decode to.
                 role_outputs = dict(st.role_outputs)
-                role_outputs[role_name] = out_text
+                role_outputs[role_name] = record_output(self.task_spec, role_name, out_text)
 
                 # Observe output hashes (within this batch) to detect any rare
                 # cross-text collision of the 63-bit key.

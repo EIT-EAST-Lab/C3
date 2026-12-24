@@ -75,12 +75,16 @@ if not _CONFIGS_ROOT.exists():
 
 @dataclass(frozen=True)
 class RoleSpec:
-    """A single role/agent definition."""
+    """A single role/agent definition.
+
+    `tool` names the tool the role calls once it has written its message (c3/protocol/tools.py), or is None.
+    """
 
     name: str
     prompt: str
     with_answer: bool
     depends_on: Tuple[str, ...] = ()
+    tool: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -259,6 +263,7 @@ def load_roles(roles_path: str) -> List[RoleSpec]:
       - prompt (str)
       - with_answer (bool)
       - depends_on (list[str], optional)
+      - tool (str, optional): a tool of c3/protocol/tools.py the role calls after it writes its message
     """
     # Prefer configs/roles as the default base.
     resolved = resolve_path(roles_path, base_dir=_CONFIGS_ROOT / "roles", subdir_hint="roles")
@@ -287,7 +292,8 @@ def load_roles(roles_path: str) -> List[RoleSpec]:
         if not isinstance(depends, list):
             raise ValueError(f"roles[{i}].depends_on must be list[str]")
         depends_on = tuple(str(d) for d in depends)
-        roles.append(RoleSpec(name=name, prompt=prompt, with_answer=with_answer, depends_on=depends_on))
+        tool = str(item.get("tool") or "").strip() or None
+        roles.append(RoleSpec(name=name, prompt=prompt, with_answer=with_answer, depends_on=depends_on, tool=tool))
 
     topo_sort_roles(roles)
     return roles
