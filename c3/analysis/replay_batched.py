@@ -18,8 +18,10 @@ Stages, in order:
      whole when the caller passes `reuse`: the alternatives then come from an
      earlier bucket file and only stages B and C run, which is the second
      continuation seed of E1b.
-  B. replays: for replay index r and for each role after the target role in
-     topological order, one prompt per (bucket, candidate), n = 1.
+  B. replays: for replay index r, the target role's tool for every (bucket,
+     candidate) when it has one (c3/protocol/tools.py), then for each role after
+     the target role in topological order, one prompt per (bucket, candidate),
+     n = 1, and that role's tool when it has one.
   C. returns: one evaluator call per (bucket, candidate, replay).
 
 Seeds are derived from `batched_seed`, which is a pure function of the run seed,
@@ -48,6 +50,7 @@ from c3.analysis.replay import (
     _unique_extend,
     reuse_meta,
 )
+from c3.protocol.tools import record_output
 
 
 # -----------------------------------------------------------------------------
@@ -408,6 +411,11 @@ def run_buckets_batched(
                 captured_next[(b, j, r)] = None
 
     for r in range(n_replays):
+        # The target role's tool, when it has one, is called in each continuation: its return is not part of the
+        # alternative, which is the role's message, so it is recorded with the continuation (CandidateResult).
+        for b, state in enumerate(states):
+            for j, action_text in enumerate(candidates[b]):
+                role_outputs[(b, j, r)][cfg.target_role] = record_output(runner.task_spec, cfg.target_role, action_text)
         for role in roles_after:
             owners: list[tuple[int, int]] = []
             prompts: list[str] = []
@@ -437,12 +445,13 @@ def run_buckets_batched(
             )
 
             for (b, j), got in zip(owners, texts):
-                text = got[0] if got else ""
+                text = record_output(runner.task_spec, role, got[0] if got else "")
                 role_outputs[(b, j, r)][role] = text
                 if cfg.record_next_teammate and cfg.next_role == role and captured_next[(b, j, r)] is None:
                     captured_next[(b, j, r)] = text
 
     # Stage C.
+    recorded_roles = [cfg.target_role, *roles_after]
     buckets: list[Bucket] = []
     for b, state in enumerate(states):
         results: list[CandidateResult] = []
@@ -466,7 +475,16 @@ def run_buckets_batched(
                 returns.append(value)
                 if captured_next[(b, j, r)] is not None:
                     next_actions.append(str(captured_next[(b, j, r)]))
-            results.append(CandidateResult(action_text=action_text, returns=returns, next_actions=next_actions))
+            results.append(
+                CandidateResult(
+                    action_text=action_text,
+                    returns=returns,
+                    next_actions=next_actions,
+                    continuations=[
+                        {role: role_outputs[(b, j, r)][role] for role in recorded_roles} for r in range(n_replays)
+                    ],
+                )
+            )
 
         credit_n = min(credit_n_req, len(candidates[b]))
         extra_n = max(0, len(candidates[b]) - credit_n)

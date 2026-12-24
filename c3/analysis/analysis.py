@@ -259,8 +259,10 @@ def _iter_restart_states(
     task: str,
     target_role: str,
     prefix_decoding: Mapping[str, Any] | None,
+    prefixes: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Iterable[Any]:
-    """RestartState protocol compatibility layer."""
+    """RestartState protocol compatibility layer. `prefixes` (the reuse source's recorded prefixes, by question id)
+    goes to iter_restart_states only when given."""
     if hasattr(runner, "iter_restart_states") and callable(getattr(runner, "iter_restart_states")):
         return runner.iter_restart_states(
             task=task,
@@ -269,6 +271,7 @@ def _iter_restart_states(
             limit=num_instances,
             seed=seed,
             prefix_decoding=prefix_decoding,
+            **({} if prefixes is None else {"prefixes": prefixes}),
         )
 
     if hasattr(runner, "load_restart_states") and callable(getattr(runner, "load_restart_states")):
@@ -470,6 +473,8 @@ def _cmd_build_buckets(args: argparse.Namespace) -> None:
             task=args.task,
             target_role=args.target_role,
             prefix_decoding=prefix_decoding or None,
+            # with reused alternatives, each decision point starts from the prefix the source recorded
+            prefixes=reuse.prefixes if reuse is not None else None,
         )
 
         out_jsonl = Path(args.out)

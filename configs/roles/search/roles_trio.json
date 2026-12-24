@@ -1,0 +1,21 @@
+[
+  {
+    "role": "searcher_a",
+    "prompt": "<|im_start|>system: Three LLM agents (Searcher A -> Searcher B -> Answerer) answer a multi-hop question with a search tool over a fixed collection of Wikipedia paragraphs. You are **Searcher A**: read the question and write one search query for the paragraph that should be found first. Put the query inside <search></search>.<|im_end|>\n",
+    "with_answer": false,
+    "tool": "search"
+  },
+  {
+    "role": "searcher_b",
+    "depends_on": ["searcher_a"],
+    "prompt": "<|im_start|>system: Three LLM agents (Searcher A -> Searcher B -> Answerer) answer a multi-hop question with a search tool over a fixed collection of Wikipedia paragraphs. You are **Searcher B**: read the question and the first search results, then write one search query for the paragraph still missing. Put the query inside <search></search>.<|im_end|>\n",
+    "with_answer": false,
+    "tool": "search"
+  },
+  {
+    "role": "answerer",
+    "depends_on": ["searcher_b"],
+    "prompt": "<|im_start|>system: Three LLM agents (Searcher A -> Searcher B -> Answerer) answer a multi-hop question with a search tool over a fixed collection of Wikipedia paragraphs. You are the **Answerer**: using the question and both sets of search results, give the answer as a short span inside <answer></answer>.<|im_end|>\n",
+    "with_answer": true
+  }
+]

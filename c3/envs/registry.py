@@ -10,7 +10,7 @@ Reward function signature:
     -> tuple[float, dict]
 
 Where:
-  - reward is a float (MathEnv typically 0/1; CodeEnv typically pass-rate in [0,1])
+  - reward is a float (MathEnv typically 0/1; CodeEnv typically pass-rate in [0,1]; SearchEnv 0/1)
   - info is a JSON-serializable dict (best-effort)
 """
 
@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, Tuple
 
 RewardFn = Callable[..., Tuple[float, Dict[str, Any]]]
 
-SUPPORTED_ENVS = ("MathEnv", "CodeEnv")
+SUPPORTED_ENVS = ("MathEnv", "CodeEnv", "SearchEnv")
 
 
 class RewardBackendUnavailable(RuntimeError):
@@ -37,6 +37,8 @@ def _normalize_env_name(env_name: str) -> str:
         return "MathEnv"
     if s.lower() in {"code", "codeenv", "c3_code"}:
         return "CodeEnv"
+    if s.lower() in {"search", "searchenv", "c3_search"}:
+        return "SearchEnv"
     return s
 
 
@@ -51,6 +53,11 @@ def get_env_reward_fn(env_name: str) -> RewardFn:
     if name == "CodeEnv":
         # MBPP/MBPP+-style scoring (pass-rate in [0, 1])
         from .code.reward import score_code as _fn
+        return _fn
+
+    if name == "SearchEnv":
+        # HotpotQA exact match of the answer (0 or 1)
+        from .search.reward import score_search as _fn
         return _fn
 
     raise KeyError(f"Unknown env_name={env_name!r}. Supported: {SUPPORTED_ENVS}")
