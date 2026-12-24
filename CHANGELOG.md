@@ -15,6 +15,7 @@ in its first paragraph.
   yarl. Its header says why transformers stays. `requirements/gpu-paper.lock.txt`
   remains the untouched record of the paper's environment, and now says that some of
   its versions have such advisories.
+- The README and the project page name the venue, ICLR 2027, at the top.
 
 ## [0.3.2] - 2026-12-24
 
