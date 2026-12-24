@@ -6,6 +6,7 @@
   <h3>The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</h3>
   <p><em>When the trace is the state, credit need not be predicted; its counterfactual can be executed.</em></p>
   <p>
+    <a href="https://iclr.cc/Conferences/2027"><img src="https://img.shields.io/badge/ICLR-2027-2E7D5B?style=flat-square" alt="ICLR 2027"></a>
     <a href="https://arxiv.org/abs/2603.06859"><img src="https://img.shields.io/badge/arXiv-2603.06859-B31B1B?style=flat-square" alt="arXiv 2603.06859"></a>
     <a href="https://eit-east-lab.github.io/C3/"><img src="https://img.shields.io/badge/Project-Page-B24A2F?style=flat-square" alt="Project Page"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square" alt="License Apache 2.0"></a>
