@@ -26,6 +26,9 @@
 #   starts, and the fixed release needs huggingface_hub 2, which datasets 5.0.1
 #   does not accept.
 #
+#   bm25s, the index of the search task, was added on 2026-12-24 at the version
+#   the measurement of Appendix B.10 ran on; it needs numpy only.
+#
 #   One pin is held by hand rather than frozen: `scipy` sits at the last release
 #   that still publishes wheels for CPython 3.11, which is this project's
 #   minimum supported version and the version CI installs on. scipy 1.18 raised
@@ -52,6 +55,7 @@ antlr4-python3-runtime==4.13.2
 anyio==4.15.1
 appdirs==1.4.4
 attrs==26.1.0
+bm25s==0.3.16
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.1

@@ -164,6 +164,19 @@ outputs:
     license: CC BY 4.0
     notes: MBPP test split of the full config, used for evaluation only. Same revision
       and same row format as MBPP-train.
+- name: MBPP-pool
+  type: code
+  output_path: data/MBPP/pool_informative.jsonl
+  sha256: 8642bcea2105737ffcb4a4ca6c28907f4259985f6f4522f26785103655f5e897
+  optional: true
+  source:
+    kind: local
+    id: configs/data/pool_code_ids.json
+    parent: MBPP-test
+    license: CC BY 4.0
+    notes: The problem pool of the code measurement of Appendix B.10, the 73 rows of
+      MBPP-test whose task ids configs/data/pool_code_ids.json lists, in that order.
+      docs/30_data_sources.md states the rule that selects them.
 - name: MBPP+
   type: code
   output_path: data/MBPP_PLUS/test.jsonl
@@ -265,3 +278,36 @@ outputs:
       with the upstream id kept as unique_id. The 5-seed runs (Tables 2 and 8) report
       it alone; the long-generation run (Table 7) reports it merged with AIME24 as one
       suite of 60 problems.
+- name: HOTPOT-dev
+  type: search
+  output_path: data/HOTPOT/dev.jsonl
+  sha256: c5876d3ac8d335df451c4c5eb4a0cbc004a5562e03033f78edd84491177a7889
+  expected_rows: 7405
+  optional: true
+  source:
+    kind: huggingface
+    id: hotpotqa/hotpot_qa
+    config: distractor
+    split: validation
+    file: distractor/validation-00000-of-00001.parquet
+    revision: 1908d6afbbead072334abe2965f91bd2709910ab
+    library_sha256: 4d81a91763c2dae1b4434a87f945d9f32f060edde6f53bb54bd336495d11cb80
+    license: CC BY-SA 4.0
+    notes: The validation questions of HotpotQA's distractor setting, prepared by scripts/10_data/prepare_search.py
+      with the paragraph library of their contexts beside them (data/HOTPOT/library.jsonl,
+      66635 paragraphs, whose pin is library_sha256) and the library's BM25 index. The
+      search task of Appendix B.10 only; nothing trains on it. Optional, because
+      prepare_all.sh does not prepare it.
+- name: HOTPOT-pool
+  type: search
+  output_path: data/HOTPOT/pool_informative.jsonl
+  sha256: c17e173f22b3a6d8860f3fc79d742584e47fe06f6d7981091250c18d8d915441
+  optional: true
+  source:
+    kind: local
+    id: configs/data/pool_search_ids.json
+    parent: HOTPOT-dev
+    license: CC BY-SA 4.0
+    notes: The question pool of the search measurement of Appendix B.10, the 300 rows
+      of HOTPOT-dev whose ids configs/data/pool_search_ids.json lists, in that order.
+      docs/30_data_sources.md states the rule that selects them.

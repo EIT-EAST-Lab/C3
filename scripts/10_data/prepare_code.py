@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare MBPP and MBPP+ into canonical JSONL for C3.
+"""Prepare MBPP and MBPP+ into canonical JSONL for C3, and the problem pool of Appendix B.10.
 
 A prepared row carries its problem twice: `text` is the statement alone, which is what
 check_overlap.py compares, and `input` is what the agents read, the statement followed by
-the tests it shows (shown_problem).
+the tests it shows (shown_problem). The pool is the rows of MBPP-test that
+configs/data/pool_code_ids.json names.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from c3.task.datasets import _PROMPT_KEY_CANDIDATES as PROMPT_KEY_CANDIDATES  # noqa: E402
+from c3.analysis.rebuild.pool_ids import pool_rows  # noqa: E402
 
 # The MBPP+ builder generates a test_setup_code that depends on how the evaluator splits
 # and runs it, so it asks the evaluator itself rather than keeping a second copy of the
@@ -144,6 +146,7 @@ def _dump_jsonl(path: Path, rows: Iterable[Dict[str, Any]]) -> int:
 TEST_KEY_CANDIDATES: Dict[str, Tuple[str, ...]] = {
     "MBPP-train": ("test_list", "challenge_test_list", "test"),
     "MBPP-test": ("test_list", "challenge_test_list", "test"),
+    "MBPP-pool": ("test_list", "challenge_test_list", "test"),
     "MBPP+": ("test_list", "challenge_test_list", "test"),
 }
 
@@ -1007,6 +1010,19 @@ def main() -> None:
                 rows = [_canon_mbpp_row(x, src_str) for x in _load_hf_rows(spec.get("source", {}))]
                 eval_problem_keys |= {k for k in (_problem_key(r) for r in rows) if k}
                 _record_written("MBPP-test", spec, out_path, _write_checked("MBPP-test", out_path, rows))
+
+        # ---------------- MBPP-pool ----------------
+        if "MBPP-pool" in idx:
+            spec = _require("MBPP-pool")
+            out_path = _resolve_output_path(spec["output_path"], out_base)
+            if not _handle_existing("MBPP-pool", spec, out_path):
+                parent = _require(spec["source"]["parent"])
+                try:
+                    rows = pool_rows(REPO_ROOT / spec["source"]["id"],
+                                     _resolve_output_path(parent["output_path"], out_base))
+                except ValueError as exc:
+                    raise SystemExit(f"[FAIL] MBPP-pool: {exc}") from exc
+                _record_written("MBPP-pool", spec, out_path, _write_checked("MBPP-pool", out_path, rows))
     else:
         print("[SKIP] MBPP disabled (--prepare_mbpp 0).")
 

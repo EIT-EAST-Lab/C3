@@ -18,15 +18,12 @@ to the lower id (sorted here again, so that the order does not depend on the lib
 
 so one query always returns the same bytes. A message's query is the text of its last <search>...</search> pair, or
 the whole message when it has none (query_of says which), once the end-of-turn token's text is taken off its end.
-
-    python -m c3.envs.search.retrieval build <library.jsonl> <index dir>
 """
 
 from __future__ import annotations
 
 import json
 import re
-import sys
 from typing import List, Optional, Tuple
 
 from c3.utils.text_sanitize import without_end_of_turn
@@ -105,7 +102,3 @@ class Retriever:
         """The tool's return for a query: the <results> block of its three paragraphs."""
         lines = ["[%d] %s: %s" % (k, self.titles[i], self.texts[i]) for k, i in enumerate(self.top(query), start=1)]
         return "\n".join(["<results>", *lines, "</results>"])
-
-
-if __name__ == "__main__":
-    {"build": build}[sys.argv[1]](*sys.argv[2:])

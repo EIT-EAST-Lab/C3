@@ -7,9 +7,9 @@ Registry contract (see envs/registry.py):
 The answer is the text of the last <answer>...</answer> pair of the prediction, else its last non-empty line, once the
 end-of-turn token's text is taken off its end (a message the generation path records keeps it, retrieval.py). The
 answer and the gold answer (label) go through normalize_answer of HotpotQA's own evaluation script
-(hotpot_evaluate_v1.py of https://github.com/hotpotqa/hotpot: lower case, no punctuation, no articles a/an/the,
-whitespace collapsed); equal gives 1, else 0. info holds the script's F1 of the two (f1_score) and whether the answer
-came from an <answer> pair (answer_tag).
+(hotpot_evaluate_v1.py of https://github.com/hotpotqa/hotpot, Apache License 2.0: lower case, no punctuation, no
+articles a/an/the, whitespace collapsed); equal gives 1, else 0. info holds the script's F1 of the two (f1_score) and
+whether the answer came from an <answer> pair (answer_tag).
 """
 
 from __future__ import annotations

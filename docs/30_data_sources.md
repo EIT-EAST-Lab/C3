@@ -175,7 +175,7 @@ The following list is the **current release target set**, and matches the manife
 
 > Note: `MATH-pool` is not a download. It is the 500 questions of `MATH-test` that
 > the measurements of Section 3 run on, named by an id list in this repository. See
-> the `MATH-pool` section below.
+> the section on the question pools below.
 
 ### Math, candidate benchmarks (`scripts/10_data/prepare_math.py`)
 
@@ -191,9 +191,19 @@ The following list is the **current release target set**, and matches the manife
 
 - `data/MBPP/train.jsonl`     (manifest name: `MBPP-train`)
 - `data/MBPP/test.jsonl`      (manifest name: `MBPP-test`)
+- `data/MBPP/pool_informative.jsonl` (manifest name: `MBPP-pool`)
 - `data/MBPP_PLUS/test.jsonl` (manifest name: `MBPP+`)
 
 > Note: `MBPP_PLUS` (underscore) is intentional and is the only canonical directory name in this release.
+
+### Search (`scripts/10_data/prepare_search.py`)
+
+- `data/HOTPOT/dev.jsonl` (manifest name: `HOTPOT-dev`)
+- `data/HOTPOT/pool_informative.jsonl` (manifest name: `HOTPOT-pool`)
+
+> Note: `prepare_all.sh` does not prepare these two, because only the search measurement
+> of Appendix B.10 reads them. The script writes the paragraph library of the search tool
+> and its index beside them.
 
 ---
 
@@ -274,7 +284,7 @@ It is an evaluation artifact under the naming contract above, never a training
 one. `check_overlap.py` therefore intersects it with every training file on each
 strict run, and the count it prints for `MATH-train x MATH-test` has to be zero.
 Two things read it: `configs/tasks/math_screen.yaml`, the task file of the probe
-that selects the question pool, and the pool below.
+that selects the question pool, and `MATH-pool` below.
 
 The `sha256` pin is set, so it is the gate and `expected_rows: 5000` is
 documentation: the strict pass compares the file against the pin and stops
@@ -282,41 +292,42 @@ comparing row counts once a pin is there, exactly as in the `MATH-train` section
 above. Repinning after a deliberate change to the artifact is
 `--update_manifest_sha256 1`.
 
-### MATH-pool
+### The question pools: MATH-pool, MBPP-pool and HOTPOT-pool
 
-- Built from: `MATH-test`, not from an upstream download
-- Selection: `configs/data/pool_informative_ids.json`, the list of its 500 ids
-- Output: `data/MATH/pool_informative.jsonl` (manifest entry `MATH-pool`, which
-  is `optional: true` and pins no `expected_rows`, because the row count is the
-  length of that list)
+The credit is measured on questions at which the outcome varies from run to run. A
+question qualifies when a probe of the workflow on Qwen3-4B, 2 alternatives with 2
+continuations each under seed 7, returns rewards that are not all equal. On the
+other questions every continuation of the probe returned the same reward, so there
+is little credit to rank there. A pool is the first questions that qualify, in the
+order of the file the probe read:
 
-The measurements of Section 3 (E1 and E1b) run on this pool. A question enters
-when a probe of the 2-agent workflow on Qwen3-4B, 2 alternatives with 2
-continuations each under seed 7, returns rewards that are not all equal: 629 of
-the 4,999 questions of `MATH-test` do, and the pool is 500 of them. On the other
-questions every continuation of the probe returned the same reward, so there is
-little credit to rank there. The pool is the first 500 that qualify, in the order
-of the file. The `screen` block of the id list records these counts,
-`configs/tasks/math_screen.yaml` is the task file of the probe, and
-`scripts/70_rebuild/question_pool.py` turns the probe's bucket file into the id
-list.
+| Pool | Measured in | Probed | Qualify | In the pool |
+|---|---|---|---|---|
+| `MATH-pool` | Section 3 (E1, E1b) | the 4,999 questions of `MATH-test`, by the 2-agent workflow | 629 | 500 |
+| `MBPP-pool` | Appendix B.10, code | the 500 problems of `MBPP-test`, by the coding workflow | 73 | 73 |
+| `HOTPOT-pool` | Appendix B.10, search | the first 6,000 questions of `HOTPOT-dev`, by the search workflow | 344 | 300 |
 
-The repository ships the id list and not the problem statements, so it
-redistributes no dataset row. The builder reads `data/MATH/test_full.jsonl`,
-takes the rows the list names in the order the list gives, and fails when one of
-the ids is not there rather than writing a shorter file.
+The repository ships the ids of the questions and not the questions, so it
+redistributes no dataset row: `configs/data/pool_informative_ids.json`,
+`pool_code_ids.json` and `pool_search_ids.json`, each with the counts above in its
+`screen` block. The preparation scripts take the rows a list names out of the
+prepared file, in the order of the list, and fail when one of the ids is not there
+rather than writing a shorter file. The three manifest entries are `optional: true`
+and pin no `expected_rows`, because the row count is the length of the list.
+`scripts/70_rebuild/question_pool.py` turns the bucket file of a probe into an id
+list; the commands of the three probes are at the top of it.
 
-Both sides compute an id with `row_id` in `c3/analysis/rebuild/pool_ids.py`: the
-`unique_id` of the row, or the first 16 hexadecimal characters of the SHA256 of
-its problem statement when it has no `unique_id`. The ids in the list were
-written with the same function, so the two sides agree about what a row is
-called. With an empty id list the builder prints a skip line and writes nothing.
+Both sides compute an id with `row_id` in `c3/analysis/rebuild/pool_ids.py`: the id
+the row carries (`unique_id`, `task_id` for MBPP, `id` for HotpotQA), or, for a row
+without one, as in MATH, the first 16 hexadecimal characters of the SHA256 of its
+`input`.
 
-The consumers of the prepared file are the six workflow task files (`math_a2`,
-`math_a3`, `math_mt4`, `math_branch`, `math_c5`, `math_c10`), which declare it as
-the `MATHPOOL` evaluation suite. The E1 and E1b cell drivers read it by default
-(`--split MATHPOOL`), the E3a driver reads the first 150 questions of MATH500
-(`--split MATH500`), and nothing on the paper training path reads the pool.
+The task files declare the pools as evaluation suites: the six workflow files
+(`math_a2`, `math_a3`, `math_mt4`, `math_branch`, `math_c5`, `math_c10`) as
+`MATHPOOL`, `code_pool.yaml` as `CODEPOOL` and `search.yaml` as `SEARCHPOOL`. The E1
+and E1b cell drivers read `MATHPOOL` by default, the E3a driver reads the first 150
+questions of MATH500 (`--split MATH500`), and nothing on the paper training path
+reads a pool.
 
 ### GSM8K-test
 
@@ -380,6 +391,12 @@ a problem statement inside each of those evaluation files. Neither repeat affect
 gate, which compares training files against evaluation files, and neither is ours to fix,
 so both are left as upstream ships them.
 
+A prepared row of the code files carries its problem twice. `text` is the statement
+alone, which is what `check_overlap.py` compares. `input` is what the agents read:
+the statement followed by its tests, in the wording of the prompt of the MBPP paper.
+The tests call the function by name and the statement does not name it, so a program
+written from the statement alone would fail every test.
+
 As with `MATH-train`, the manifest pins these artifacts by `sha256` and declares
 no `expected_rows` for them, so the counts above are documentation and the `sha256`
 pin is the gate.
@@ -411,7 +428,7 @@ An EvalPlus 0.3.1 task has none of MBPP's column names (`text`, `code`, `test_li
 | EvalPlus key | Content | Prepared row |
 |---|---|---|
 | `task_id` | the sanitized MBPP id with a prefix, `Mbpp/100` | `task_id`, as the integer |
-| `prompt` | the statement wrapped in a docstring, with the first MBPP assertion appended inside it | `text`, the statement alone |
+| `prompt` | the statement wrapped in a docstring, with the first MBPP assertion appended inside it | `text`, the statement alone, and `input`, the statement followed by that assertion |
 | `canonical_solution` | the reference implementation | `code`, and the harness in `test_setup_code` |
 | `entry_point` | the name of the function the tests call | `entry_point` |
 | `base_input` | the original MBPP inputs, 1,174 over the 378 tasks | `test_setup_code`, one `test_list` entry each |
@@ -497,6 +514,26 @@ not a security boundary: run it in a container, as a user without credentials.
 - The manifest pins `evalplus@<VERSION>`. EvalPlus must be importable and its installed
   version must match exactly.
 - There is no second source: when EvalPlus is unavailable, preparation fails and says so.
+
+### HOTPOT-dev
+
+- Upstream HF ID: `hotpotqa/hotpot_qa` (`config: distractor`), the one parquet file of
+  its `validation` split
+- Revision: pinned commit SHA
+- Command: `python scripts/10_data/prepare_search.py --out_dir data`, which needs `bm25s`
+  (the `cpu` and `train` extras of `pyproject.toml` install it)
+- Outputs, under `data/HOTPOT/`:
+  - `dev.jsonl`: the 7,405 questions in the order of the split, each with its answer and
+    the titles of its supporting paragraphs
+  - `library.jsonl`: the 66,635 context paragraphs of all questions together, without
+    duplicates, sorted by title and text
+  - `bm25s_index/`: the BM25 index of the library
+  - `pool_informative.jsonl`: `HOTPOT-pool`
+
+The search task of Appendix B.10 (`configs/tasks/search.yaml`) reads the questions, and
+its search tool (`c3/envs/search/retrieval.py`) reads the library and the index. The
+manifest pins the two question files and, as `source.library_sha256`, the library; the
+script checks each file while it writes it. Nothing trains on this data.
 
 ### Candidate evaluation benchmarks (start-accuracy probe)
 

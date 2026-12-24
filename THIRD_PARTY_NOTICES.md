@@ -89,6 +89,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - MBPP prepared outputs (via `scripts/10_data/prepare_code.py`):
   - `data/MBPP/train.jsonl`
   - `data/MBPP/test.jsonl`
+  - `data/MBPP/pool_informative.jsonl` (a subset of `data/MBPP/test.jsonl`, selected by the id list in `configs/data/pool_code_ids.json`)
 
 - MBPP+ (stronger tests) is prepared from EvalPlus:
   - Manifest entry name: `MBPP+`
@@ -107,6 +108,16 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 >   expected value by running the reference while the test runs, so no EvalPlus output
 >   is redistributed and the comparison is EvalPlus's own.
 > - There is no fallback source. See `docs/30_data_sources.md`.
+
+### HotpotQA
+
+- Academic origin: Yang et al., “HotpotQA: A Dataset for Diverse, Explainable Multi-hop Question Answering”
+- Upstream HF ID (pinned in manifest): `hotpotqa/hotpot_qa` (`config: distractor`, its `validation` split)
+- Prepared outputs (via `scripts/10_data/prepare_search.py`):
+  - `data/HOTPOT/dev.jsonl`
+  - `data/HOTPOT/library.jsonl` (the context paragraphs of those questions, from Wikipedia)
+  - `data/HOTPOT/pool_informative.jsonl` (a subset of `data/HOTPOT/dev.jsonl`, selected by the id list in `configs/data/pool_search_ids.json`)
+- License: CC BY-SA 4.0 for the data; Apache License 2.0 for the evaluation script [hotpot_evaluate_v1.py](https://github.com/hotpotqa/hotpot), whose answer normalization and exact match `c3/envs/search/reward.py` carries.
 
 ### Minerva-Math
 
