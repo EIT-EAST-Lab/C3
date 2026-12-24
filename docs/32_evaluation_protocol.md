@@ -106,9 +106,8 @@ that one k. Two suites at different k therefore cannot ride in one run.
 the suites by k, writes one generated task file per group that carries only that
 group's suites and is otherwise
 [configs/tasks/math_final_eval.yaml](../configs/tasks/math_final_eval.yaml)
-unchanged, and runs one evaluation per group through the same path the
-start-accuracy probe uses:
-[scripts/50_eval/paper_main_results.sh](../scripts/50_eval/paper_main_results.sh).
+unchanged, and runs one evaluation per group with the command the
+start-accuracy probe uses, `bash scripts/50_eval/paper_main_results.sh one`.
 With the shipped sample counts that is two runs:
 
     k = 4   MATH500, Minerva-Math, GSM8K-test, CMATH-test
