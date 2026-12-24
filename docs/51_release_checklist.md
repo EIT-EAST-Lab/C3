@@ -4,7 +4,7 @@ Use this checklist before publishing the repository or cutting a release snapsho
 
 ## Repository surface
 
-- `data/`, `artifacts/`, `ckpt/`, `runs/`, `wandb/`, and `models/` are empty or absent.
+- `data/`, `artifacts/`, `results/`, `ckpt/`, `runs/`, `wandb/`, and `models/` are empty or absent.
 - No private paths, ad hoc local scripts, or machine-specific configs have been introduced.
 - No secrets, tokens, or cached credentials are present.
 
@@ -23,15 +23,13 @@ This gate currently runs:
 2. `pytest -q tests`, including `tests/contract/test_release_surface.py`
 3. fixture-based math smoke, with the CPU-tier import checks
 4. fixture-based code smoke
-5. dummy figure generation for the plotting path
-6. strict dataset manifest verification, when a prepared `data/` is present
-7. model registry resolution (`download_models.sh --dry_run 1`)
-8. `bash scripts/90_audit/pre_release.sh`, which includes the prose scan
-9. a check that the gate itself left no artifacts in the working tree
+5. strict dataset manifest verification, when a prepared `data/` is present
+6. the list of models to download (`download_models.sh --dry_run 1`)
+7. `bash scripts/90_audit/pre_release.sh`, which includes the prose scan
+8. a check that the gate itself left no artifacts in the working tree
 
-Step 6 is skipped when `data/` is absent, which is the state of a clean checkout,
-so a gate run that never prepared the datasets is a seven-step gate: prepare the
-datasets first if you want the full one.
+Step 5 is skipped when `data/` is absent, which is the state of a clean checkout:
+prepare the datasets first if you want the full gate.
 
 Together, `pre_release.sh` and `release_gate.sh` verify:
 
@@ -65,11 +63,11 @@ Every push runs the CPU tier on Python 3.11: install from `requirements/cpu.lock
 consistency check, the full unit suite, both fixture smoke tests, the prose scan, and the
 pre-release audit. That is what the badges above report.
 
-Two things are worth naming because a reader cannot see them from a green badge.
+Two things the badges do not show:
 
 - **The credit mechanism is checked without a GPU.** `tests/mechanism/` builds the paper's rollout
-  tree by hand and compares the leave-one-out advantages against values computed on paper, so the
-  arithmetic at the centre of the method can be confirmed on a laptop in seconds.
+  tree by hand and compares the leave-one-out advantages against values computed by hand, so the
+  arithmetic at the centre of the method can be confirmed in seconds.
 - **The GPU tier is installed and imported, not trained end to end, in CI.** No hosted runner has
   the hardware. `requirements/gpu.lock.txt` records exactly which checks were run against it and
   which were not, and `requirements/gpu-paper.lock.txt` pins the environment that produced the
@@ -85,8 +83,8 @@ These are recommended before a public paper artifact release:
 bash scripts/10_data/prepare_all.sh --out_dir data --strict 1
 ```
 
-2. The command lines of the three training recipes, and of the evaluation of
-record, printed without starting anything:
+2. The command lines of the three training recipes, and of the final evaluation,
+printed without starting anything:
 
 ```bash
 for R in main long a3; do
@@ -107,8 +105,8 @@ HF_BASE='Qwen/Qwen3-4B-Instruct-2507' RUN_SFT_EVAL=1 bash scripts/90_audit/relea
   for it.
 - `requirements/cpu.lock.txt` was regenerated from a fresh virtual environment,
   and its header states when and how.
-- `requirements/gpu.lock.txt` was regenerated and its header lists what still
-  needs a GPU to validate.
+- `requirements/gpu.lock.txt` was regenerated, and its header says what was
+  checked and on what machine.
 - `requirements/gpu-paper.lock.txt` is untouched. It is a historical record.
 
 ## Documentation

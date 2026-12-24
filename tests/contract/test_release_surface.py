@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import pytest
 import yaml
@@ -38,7 +38,7 @@ LINKED_DOCS = (
 )
 
 # Directories that hold generated local output and must never be committed.
-GENERATED_OUTPUT_DIRS = {"data", "ckpt", "runs", "wandb", "models", "artifacts"}
+GENERATED_OUTPUT_DIRS = {"data", "ckpt", "runs", "wandb", "models", "artifacts", "results"}
 
 _MD_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")
 _HTML_TARGET = re.compile(r"(?:href|src)=\"([^\"]+)\"")
@@ -139,11 +139,7 @@ def test_prose_is_english_without_em_or_en_dashes() -> None:
 
 
 def test_the_code_map_lists_every_test_file() -> None:
-    """The map claims to be the whole suite, so it has to stay the whole suite.
-
-    It listed 17 of the 27 files, which is the failure mode a map has: a reader trusts
-    it and never learns that the file they wanted is one of the ten it forgot.
-    """
+    """The map claims to be the whole suite, so it has to stay the whole suite."""
     code_map = (REPO_ROOT / "docs" / "10_code_map.md").read_text(encoding="utf-8")
     listed = {target.lstrip("./").replace("../", "") for target in _MD_LINK.findall(code_map)}
     actual = {
@@ -152,6 +148,22 @@ def test_the_code_map_lists_every_test_file() -> None:
     }
     missing = sorted(actual - listed)
     assert not missing, "docs/10_code_map.md does not list these test files:\n" + "\n".join(missing)
+
+
+def test_the_upstream_log_names_the_files_that_differ() -> None:
+    """A vendored file says in its header whether it was modified, and docs/41 lists
+    exactly those files and the ones this repository added."""
+    text = (REPO_ROOT / "docs" / "41_changes_from_openrlhf.md").read_text(encoding="utf-8")
+    added = re.findall(r"^- `(openrlhf/[^`]+)`", text[text.index("### B.1"):text.index("### B.2")], re.M)
+    listed = re.findall(r"^- `(openrlhf/[^`]+)`$", text[text.index("**Complete modified-file list"):text.index("### B.3")], re.M)
+    assert added and listed
+    tracked = [name for name in _tracked_files() if name.startswith("openrlhf/") and name.endswith(".py")]
+    marked = {name for name in tracked
+              if "# Modified by the C3 authors" in (REPO_ROOT / name).read_text(encoding="utf-8")}
+    assert set(added) <= set(tracked)
+    assert sorted(marked - set(added)) == sorted(listed)
+    counts = dict(re.findall(r"- \*\*(Added|Modified):\*\* (\d+) files", text))
+    assert counts == {"Added": str(len(added)), "Modified": str(len(listed))}
 
 
 def test_generated_output_ignore_patterns_are_root_anchored() -> None:
@@ -350,15 +362,16 @@ def test_every_intra_repository_import_resolves_to_a_tracked_file() -> None:
 # moving. Then the old spelling keeps importing and quietly means something
 # else, which is worse than an import error.
 #
-# Both rounds of renaming are listed, old spelling on the left. Release 0.2.0
-# renamed five modules and kept an alias behind each one; v0.2.4 removed those
-# five and renamed four packages more, this time with no alias at all. Every
-# path below must be gone.
+# Every retired path is listed, old spelling on the left, and must be gone.
+# Release 0.2.0 renamed five modules and kept an alias behind each one; v0.2.4
+# removed those five and renamed four packages more with no alias. v0.3.2 deleted
+# the aggregation and plotting of the paper's first two versions, which has no
+# replacement: None on the right.
 # ---------------------------------------------------------------------------
 
-WITHDRAWN_IMPORT_PATHS: Tuple[Tuple[str, str], ...] = (
+WITHDRAWN_IMPORT_PATHS: Tuple[Tuple[str, Optional[str]], ...] = (
     # Retired in release 0.2.0, removed in v0.2.4.
-    ("c3.algorithms.c3", "c3.baselines.group_baseline"),
+    ("c3.algorithms.c3", None),
     ("c3.analysis.c3_analysis", "c3.analysis.analysis"),
     ("c3.credit.c3", "c3.credit"),
     ("c3.text_sanitize", "c3.utils.text_sanitize"),
@@ -371,25 +384,37 @@ WITHDRAWN_IMPORT_PATHS: Tuple[Tuple[str, str], ...] = (
     ("c3.mas.prompt_render", "c3.protocol.prompt_render"),
     ("c3.mas.role_graph", "c3.protocol.role_graph"),
     ("c3.mas.rollout_generator", "c3.protocol.rollout_generator"),
-    ("c3.tools", "c3.reporting"),
+    ("c3.tools", None),
     ("c3.tools.env_smoke", "c3.utils.env_smoke"),
-    ("c3.tools.main_results", "c3.reporting.main_results"),
-    ("c3.tools.analysis_results", "c3.reporting.analysis_results"),
-    ("c3.tools.plot_paper_figures", "c3.reporting.plot_paper_figures"),
+    ("c3.tools.main_results", None),
+    ("c3.tools.analysis_results", None),
+    ("c3.tools.plot_paper_figures", None),
     ("c3.algorithms", "c3.baselines"),
     ("c3.algorithms.mappo", "c3.baselines.mappo"),
     ("c3.algorithms.magrpo", "c3.baselines.magrpo"),
-    ("c3.algorithms.group_baseline", "c3.baselines.group_baseline"),
+    ("c3.algorithms.group_baseline", None),
     ("c3.algorithms.registry", "c3.baselines.registry"),
     ("c3.algorithms.utils", "c3.baselines.utils"),
     ("c3.credit.counterfactual", "c3.credit"),
     ("c3.credit.counterfactual.baselines", "c3.credit.role_dag and c3.credit.q_prompt"),
     ("c3.credit.counterfactual.materialize", "c3.credit.materialize"),
-    ("c3.credit.counterfactual.prompts", "c3.credit.prompts"),
+    ("c3.credit.counterfactual.prompts", None),
     ("c3.credit.counterfactual.provider", "c3.credit.provider"),
     ("c3.credit.counterfactual.registry", "c3.credit.registry"),
     ("c3.credit.counterfactual.scoring", "c3.credit.scoring"),
     ("c3.credit.counterfactual.types", "c3.credit.types"),
+    # Deleted in v0.3.2.
+    ("c3.reporting", None),
+    ("c3.reporting.main_results", None),
+    ("c3.reporting.analysis_results", None),
+    ("c3.reporting.plot_paper_figures", None),
+    ("c3.analysis.metrics", None),
+    ("c3.analysis.rebuild.aggregate_e1c_temp", None),
+    ("c3.analysis.rebuild.aggregate_e5", None),
+    ("c3.analysis.rebuild.coupling", None),
+    ("c3.analysis.rebuild.duplicates", None),
+    ("c3.baselines.group_baseline", None),
+    ("c3.credit.prompts", None),
 )
 
 
@@ -404,7 +429,7 @@ def test_no_withdrawn_import_path_is_still_a_module_of_this_repository() -> None
     directories = _tracked_directories(tracked)
 
     surviving = [
-        f"{old} (renamed to {new})"
+        f"{old} ({'renamed to ' + new if new else 'deleted'})"
         for old, new in WITHDRAWN_IMPORT_PATHS
         if _resolves_to_tracked_module(old, tracked, directories)
     ]
@@ -426,7 +451,7 @@ def test_every_replacement_of_a_withdrawn_path_is_a_module_of_this_repository() 
 
     missing: List[str] = []
     for old, new in WITHDRAWN_IMPORT_PATHS:
-        for name in new.split(" and "):
+        for name in new.split(" and ") if new else ():
             if not _resolves_to_tracked_module(name, tracked, directories):
                 missing.append(f"{old} -> {name}")
 

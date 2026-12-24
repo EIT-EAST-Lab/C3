@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-C3 materialization helpers (Rule-B nested prefix-tree rollouts).
+C3 materialization helpers (nested prefix-tree rollouts).
 
 Public APIs:
 - materialize_c3_batch_data: leaf-only, full-K (qid x k) aggregation for Q-critic training.
-- materialize_c3_tree_groups: all-nodes grouping by adv_group_id for Rule-B LOO credit.
+- materialize_c3_tree_groups: all-nodes grouping by adv_group_id for leave-one-out credit.
 """
 
 from __future__ import annotations
@@ -475,7 +475,7 @@ def materialize_c3_tree_groups(
     roles: Optional[Sequence[str]] = None,
 ) -> Tuple[List[dict], Dict[int, int], Dict[str, float]]:
     """
-    Group all C3 nodes by adv_group_id (sibling groups for Rule-B LOO credit).
+    Group all C3 nodes by adv_group_id (sibling groups for leave-one-out credit).
     """
     roles_list = list(roles) if roles is not None else infer_roles_from_experiences(experiences)
 

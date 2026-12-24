@@ -1,12 +1,10 @@
 # c3/analysis/rebuild/summary.py
-"""The single writer of the summary.json defined by the results layout, section 3.4.
+"""The single writer of an experiment's summary.json.
 
-Both aggregation families in this package end here: the E1 family goes through
+Every aggregation of this package ends here: most go through
 `aggregate_e1.SummaryBuilder` (a thin wrapper that collects keys one at a time)
-and the E3a / E5 family calls `build_summary` / `write_summary` directly. The
-two paths therefore produce the same document shape and the same three
-conventions that used to differ between them (the maintainers' decision of
-2026-09-15):
+and E3a calls `build_summary` / `write_summary` directly. The two paths
+therefore produce the same document shape and the same three conventions:
 
 - a git sha that cannot be read is written as null, not as a string,
 - the timestamp ends in Z (``2026-09-15T04:05:06Z``),
@@ -23,11 +21,10 @@ One caution about names: `aggregate_e1.source_path` has a different signature
 by calling the one here, so both families write the same `source` shape; the
 signatures differ, which is why the two are not one function.
 
-Refusals are mechanical and never fatal (results layout revision 2): a key
+Refusals are mechanical and never fatal: a key
 the manifest does not define, or a key whose unit is "verdict", is dropped with
 one line on stderr and the aggregation keeps its exit code of 0, so a partly
-collected result tree still produces the keys it can support. Filling a verdict
-is the maintainers' action and no script's.
+collected result tree still produces the keys it can support.
 
 Only the standard library is imported here.
 """
@@ -56,7 +53,7 @@ __all__ = [
 ]
 
 
-#: The keys the paper (arXiv:2603.06859v3) prints, one entry per key with its
+#: The keys the paper (arXiv:2603.06859) prints, one entry per key with its
 #: unit and the tables, figures or sections it appears in, and no value. Its
 #: shape is the manifest's (key -> entry with a `unit`), so it can be passed as
 #: `--manifest` as it is: an aggregation then writes the keys of the paper and
@@ -80,19 +77,14 @@ MANIFEST_HELP = (
 def format_p(p: Optional[float]) -> Optional[str]:
     """The manifest's p-value string, or None when the p value is undefined.
 
-    Three tiers (analysis plan revision 13, 2026-09-15): below 0.001 the string
+    Three tiers: below 0.001 the string
     is ``< 0.001``; from 0.001 up to but not including 0.01 it is ``< 0.01``;
     otherwise it is two decimals, ``= 0.30``. The middle tier exists because
     ``= 0.00`` reads as "p equals zero". The fragment carries no letter p: the
     manifest's own text supplies it.
 
-    Plain text, and that is a rule rather than a style: the value travels into
-    the paper through `10_paper/04_rebuild/_tools/gen_results_macros.py`, whose
-    `tex_escape` refuses a backslash or a brace and escapes a dollar sign, so a
-    math fragment such as ``$<\\!0.001$`` stops the generator the first time a
-    real p value reaches it. Typography belongs to the .tex, which writes
-    ``$p$ \\res{...}``, and a manifest value must contain no LaTeX control
-    character. Under T1 the plain ``<`` renders as itself.
+    Plain text, and that is a rule rather than a style: the value is typeset by
+    the paper's own sources, so it must contain no LaTeX control character.
 
     None means "not computable"; the caller then leaves the key out of
     summary.json rather than writing null.
@@ -113,7 +105,7 @@ def format_p(p: Optional[float]) -> Optional[str]:
 
 
 def load_manifest(path: str) -> Dict[str, Dict[str, Any]]:
-    """Load `results/manifest.json`: a flat mapping key -> entry."""
+    """Load `configs/results_keys_v3.json`: a flat mapping key -> entry."""
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     if not isinstance(data, dict):
@@ -122,17 +114,16 @@ def load_manifest(path: str) -> Dict[str, Dict[str, Any]]:
 
 
 def source_path(path: str) -> str:
-    """Path as written into summary.json's `source`.
+    """Path as written into a summary's `source` and a bucket's `candidates_from`.
 
-    The results layout prints repository-relative paths such as
-    ``20_data/results/E3a/a3/4b/empty/buckets.jsonl``. The aggregate scripts are
-    handed an arbitrary directory, so the rule is mechanical: cut at the last
-    ``20_data`` segment when there is one, otherwise keep the path as given.
-    Separators are normalised to forward slashes either way.
+    It starts at the results tree, ``results/E3a/a3/4b/empty/buckets.jsonl``, so a
+    record reads the same wherever the tree is kept and carries no machine path:
+    the path is cut at its last ``results`` segment. A path without one is kept as
+    given. Separators are forward slashes either way.
     """
     parts = os.path.abspath(path).replace("\\", "/").split("/")
-    if "20_data" in parts:
-        cut = len(parts) - 1 - parts[::-1].index("20_data")
+    if "results" in parts:
+        cut = len(parts) - 1 - parts[::-1].index("results")
         return "/".join(parts[cut:])
     return path.replace("\\", "/")
 
@@ -176,7 +167,7 @@ def key_refusal(key: str, manifest: Mapping[str, Mapping[str, Any]]) -> Optional
     if entry is None:
         return "not a manifest key"
     if str(entry.get("unit")) == "verdict":
-        return "verdict key, the maintainers decide it"
+        return "a verdict key, which no script writes"
     return None
 
 
@@ -193,7 +184,7 @@ def build_summary(
     stream=None,
     extra: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Assemble the summary document of the results layout, section 3.4.
+    """Assemble the summary document.
 
     `keys` maps a manifest key to {value, n, source, note}; the unit is taken
     from the manifest so the two cannot drift. Keys the manifest does not define
@@ -205,7 +196,7 @@ def build_summary(
     aggregation records which result tree it read and which key prefix it wrote
     (`results_root`, `key_prefix`). The three names of the document shape are
     reserved: passing one of them raises rather than silently rewriting the
-    document the results layout fixes.
+    document.
     """
     out = stream if stream is not None else sys.stderr
     if extra:

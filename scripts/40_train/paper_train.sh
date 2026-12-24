@@ -4,7 +4,7 @@ set -euo pipefail
 # scripts/40_train/paper_train.sh
 #
 # One-command launcher for the training runs of the paper
-# (arXiv:2603.06859v3, "The Trace Is the State: Exact Credit Assignment for
+# (arXiv:2603.06859, "The Trace Is the State: Exact Credit Assignment for
 # LLM Agent Teams"). RECIPE picks which trained table to reproduce:
 #
 #   RECIPE=main  Table 2: the 5-seed run, 2-agent workflow (Reasoner, Actor),
@@ -30,6 +30,11 @@ set -euo pipefail
 #               layout of the machine (GPU and vLLM engine counts, colocation,
 #               offloading, gradient checkpointing); the hyperparameters of the
 #               tables stay in the recipe
+#   OPENRLHF_RAY_STOP_ON_EXIT
+#               1 runs `ray stop --force` when a run ends, so that no worker holds
+#               GPU memory when the next one starts. It stops every Ray job of the
+#               same user on the machine: set 0 when another one is running
+#               (default: 1)
 #
 # Outputs
 #   - Run directory:        ckpt/_runs/<run_id>/
@@ -52,8 +57,8 @@ source "${REPO_ROOT}/scripts/_lib/common_env.sh"
 c3_repro_export_common_env "${REPO_ROOT}"
 export WANDB_DISABLED=true
 
-# Ensure Ray is torn down between runs (OpenRLHF reads this env var on exit).
-export OPENRLHF_RAY_STOP_ON_EXIT=1
+# Read by the trainer when it exits.
+export OPENRLHF_RAY_STOP_ON_EXIT="${OPENRLHF_RAY_STOP_ON_EXIT:-1}"
 
 CKPT_ROOT="ckpt"
 RECIPE="${RECIPE:-main}"

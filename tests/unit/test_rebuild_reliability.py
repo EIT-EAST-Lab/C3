@@ -1,13 +1,10 @@
 # tests/unit/test_rebuild_reliability.py
 """
-Unit tests for the rebuild-experiment reliability family:
-c3.analysis.rebuild.{splithalf, duplicates, noise_law, aggregate_e1,
-aggregate_e1b, aggregate_e1c_temp}.
+Unit tests for the reliability family:
+c3.analysis.rebuild.{splithalf, noise_law, aggregate_e1, aggregate_e1b}.
 
 Everything here is synthetic: no bucket file from a real run is read, and no
-number in these tests is a claim about the experiments. Several cases are the
-offline-reproducible half of the self-tests of the reference split-half script,
-which is the authoritative definition of the split-half estimator.
+number in these tests is a claim about the experiments.
 """
 
 from __future__ import annotations
@@ -22,8 +19,7 @@ import numpy as np
 import pytest
 from scipy import stats
 
-from c3.analysis.rebuild import aggregate_e1, aggregate_e1b, aggregate_e1c_temp
-from c3.analysis.rebuild import duplicates as dup
+from c3.analysis.rebuild import aggregate_e1, aggregate_e1b
 from c3.analysis.rebuild import noise_law as nl
 from c3.analysis.rebuild import splithalf as sh
 
@@ -301,58 +297,7 @@ def test_cell_reliability_is_deterministic_given_the_seed():
 
 
 # -------------------------
-# 4. the paired difference between two cells
-# -------------------------
-
-
-def _usable_question_ids(buckets):
-    return {b["question_id"] for b in buckets if sh.bucket_splithalf(b) is not None}
-
-
-def test_paired_delta_separates_a_reliable_cell_from_a_noisy_one():
-    rng = np.random.default_rng(41)
-    hi = bernoulli_cell([0.0, 0.05, 0.2, 0.4, 0.6, 0.8, 0.95, 1.0], 16, rng, 60)
-    lo = bernoulli_cell([0.2, 0.5, 0.8], 4, rng, 60)
-    rel_hi = sh.cell_reliability(hi, n_random_splits=0, n_boot=200).rel_evenodd
-    rel_lo = sh.cell_reliability(lo, n_random_splits=0, n_boot=200).rel_evenodd
-    assert rel_hi > 0.85 and 0.3 < rel_lo < 0.65
-    delta = sh.paired_cell_delta(hi, lo, n_boot=2000, seed=0)
-    shared = _usable_question_ids(hi) & _usable_question_ids(lo)
-    assert delta.n_pairs == len(shared) < 60
-    assert delta.delta == pytest.approx(rel_hi - rel_lo, abs=0.1)
-    assert delta.delta > 0.25
-    assert delta.ci_lo > 0.0
-
-
-def test_paired_delta_covers_zero_when_the_two_cells_match():
-    rng = np.random.default_rng(42)
-    ps = [0.2, 0.45, 0.7, 0.9]
-    a = bernoulli_cell(ps, 4, rng, 80)
-    b = bernoulli_cell(ps, 4, rng, 80)
-    delta = sh.paired_cell_delta(a, b, n_boot=2000, seed=0)
-    assert delta.n_pairs > 60
-    assert delta.ci_lo < 0.0 < delta.ci_hi
-
-
-def test_paired_delta_uses_only_shared_questions():
-    rng = np.random.default_rng(43)
-    hi = bernoulli_cell([0.05, 0.5, 0.95], 4, rng, 20, question_prefix="q")
-    lo = bernoulli_cell([0.05, 0.5, 0.95], 4, rng, 20, question_prefix="other")
-    assert sh.paired_cell_delta(hi, lo, n_boot=100).n_pairs == 0
-    shared = sh.paired_cell_delta(hi, hi, n_boot=100)
-    assert shared.delta == pytest.approx(0.0)
-    assert shared.n_pairs <= 20
-
-
-def test_paired_delta_needs_a_question_id():
-    b = make_bucket([[1, 1, 1, 1], [1, 0, 0, 1], [0, 0, 0, 0]])
-    b.pop("question_id")
-    with pytest.raises(ValueError):
-        sh.paired_cell_delta([b], [b], n_boot=10)
-
-
-# -------------------------
-# 5. the spread over cells
+# 4. the spread over cells
 # -------------------------
 
 
@@ -382,53 +327,7 @@ def test_range_bootstrap_brackets_the_observed_range():
 
 
 # -------------------------
-# 6. duplicates
-# -------------------------
-
-
-def test_duplicate_rate_counts_alternatives_not_pairs():
-    texts = ["2 + 2 = 4", "2 + 2 = 4", "2  +  2  =  4 ", "the answer is five"]
-    b = make_bucket([[1, 0], [1, 0], [1, 0], [0, 1]], texts=texts)
-    assert dup.bucket_duplicate_rate(b) == pytest.approx(0.75)
-    assert dup.normalize_text("2  +  2  =  4 ") == "2 + 2 = 4"
-    assert dup.bucket_duplicate_rate(make_bucket([[1, 0]], texts=["only one"])) is None
-
-
-def test_duplicate_rate_is_case_sensitive_and_whitespace_insensitive():
-    b = make_bucket([[1], [1], [1]], texts=["Answer: 4", "answer: 4", "Answer:\n4"])
-    assert dup.bucket_duplicate_rate(b) == pytest.approx(2 / 3)
-
-
-def test_near_duplicate_threshold():
-    ten = ["w%d" % i for i in range(10)]
-    same = " ".join(ten)
-    one_off = " ".join(ten[:9] + ["different"])
-    far = "nothing at all in common here"
-    b = make_bucket([[1], [1], [1]], texts=[same, one_off, far])
-    # Nine shared tokens out of eleven in the union: 0.818.
-    assert dup.jaccard(same, one_off) == pytest.approx(9 / 11)
-    assert dup.bucket_near_duplicate_rate(b, jaccard=0.9) == pytest.approx(0.0)
-    assert dup.bucket_near_duplicate_rate(b, jaccard=0.8) == pytest.approx(2 / 3)
-    # An exact duplicate is always a near duplicate.
-    exact = make_bucket([[1], [1], [1]], texts=[same, same, far])
-    assert dup.bucket_duplicate_rate(exact) == pytest.approx(2 / 3)
-    assert dup.bucket_near_duplicate_rate(exact) == pytest.approx(2 / 3)
-
-
-def test_cell_duplicate_report_means_over_groups():
-    a = make_bucket([[1], [1], [1], [1]], texts=["x", "x", "x", "y"])      # 0.75
-    b = make_bucket([[1], [1], [1], [1]], texts=["p", "q", "r", "s"])      # 0.0
-    single = make_bucket([[1]], texts=["lonely"])                          # not counted
-    report = dup.cell_duplicate_report([a, b, single])
-    assert report["n"] == 2
-    assert report["dup_rate_mean"] == pytest.approx(0.375)
-    assert report["near_dup_rate_mean"] == pytest.approx(0.375)
-    empty = dup.cell_duplicate_report([single])
-    assert empty == {"dup_rate_mean": None, "near_dup_rate_mean": None, "n": 0}
-
-
-# -------------------------
-# 7. the noise law
+# 5. the noise law
 # -------------------------
 
 
@@ -445,11 +344,10 @@ def _noise_cell(n, c, rng, n_groups=100, ps=None):
 def test_noise_law_simulation_matches_the_formula(n, c):
     """Returns generated exactly under the model the prediction assumes (one common
     return variance, independent replays): the measured over predicted ratio has to
-    land inside the probe band the analysis plan fixes. This checks the
+    land inside the band. This checks the
     implementation against the formula, not the real data.
 
-    No convention is passed in: the module defaults are the ones revision 10 of
-    the analysis plan fixed, and this is the self-test of those defaults.
+    No convention is passed in, so this is the self-test of the module defaults.
     """
     rng = np.random.default_rng([2026, n, c])
     a, b = _noise_cell(n, c, rng)
@@ -466,7 +364,7 @@ def test_noise_law_ddof_one_scales_the_ratio_by_n_over_n_minus_one(n):
     by exactly n / (n - 1), because the difference vector's mean is zero by
     construction. At two alternatives that doubles the ratio and puts the cell
     outside the [0.7, 1.4] band whatever the data says, which is why the default
-    is now ddof=0 (the maintainers' decision of 2026-09-15).
+    is ddof=0.
     """
     rng = np.random.default_rng([2027, n])
     a, b = _noise_cell(n, 4, rng, n_groups=60)
@@ -478,7 +376,7 @@ def test_noise_law_ddof_one_scales_the_ratio_by_n_over_n_minus_one(n):
 
 
 def test_noise_law_holds_when_the_alternatives_differ_in_quality():
-    """The point of the sigma^2 convention (the maintainers' decision of 2026-09-15).
+    """The point of the sigma^2 convention.
 
     sigma^2 is the return variance of one alternative, so alternatives of very
     different quality leave the ratio inside the band. Pooling every return of
@@ -570,7 +468,7 @@ def test_grid_report_picks_the_worst_cell():
 
 
 # -------------------------
-# 8. the aggregators
+# 6. the aggregators
 # -------------------------
 
 
@@ -598,12 +496,8 @@ def fake_manifest(keys):
                 unit, fmt = "ratio", "{:.2f}"
         elif ".ratio." in key or key.endswith("worst_ratio"):
             unit, fmt = "ratio", "{:.2f}"
-        elif key.endswith("dup_rate"):
-            unit, fmt = "rate", "{:.2f}"
         elif key.endswith(".n2.rel"):
             unit, fmt = "agreement", "{:.2f}"
-        elif key.endswith("_arm"):
-            unit, fmt = "name", "{}"
         else:
             unit, fmt = "spearman", "{:.2f}"
         out[key] = {"value": None, "fmt": fmt, "unit": unit, "verdict": None,
@@ -618,7 +512,6 @@ def fake_manifest(keys):
 E1_MANIFEST_KEYS = (
     [".".join(["E1.sweep_n", wf, "4b", "n%d" % n, "rel"])
      for wf in ("a2", "a3") for n in (2, 3, 4, 6, 8)]
-    + ["E1.sweep_n.a2.4b.delta_n8_n3", "E1.sweep_n.a2.4b.delta_n8_n3_ci_lo"]
     + ["E1.per_decision_n4.%s.4b.%s" % (wf, q)
        for wf in ("a2", "a3")
        for q in ("rel", "rel_ci_lo", "rel_ci_hi", "wgv", "n_groups", "excluded_pct")]
@@ -626,13 +519,13 @@ E1_MANIFEST_KEYS = (
        for wf in ("a2", "a3")
        for q in ("rel", "rel_ci_lo", "rel_ci_hi", "wgv", "n_groups", "excluded_pct")]
     + ["E1.per_decision_n4.4b.rel_min", "E1.per_decision_n4.4b.rel_max",
-       "E1.per_decision_n4.4b.rel_range", "E1.sweep_n.4b.delta_n8_n3_min",
-       "E1.sweep_n.4b.delta_n8_n3_min_ci_lo", "E1.sweep_n.4b.delta_n8_n3_min_arm"]
-    # the halves reading of every sweep cell, and its three cross-cell readings
+       "E1.per_decision_n4.4b.rel_range"]
+    # the halves reading of every sweep cell, and its cross-cell readings
     + ["E1.noise_ratio.%s.4b.n%d%s" % (wf, n, tail)
        for wf in ("a2", "a3") for n in (2, 3, 4, 6, 8)
        for tail in ("", "_ci_lo", "_ci_hi")]
-    + ["E1.noise_ratio.median", "E1.noise_ratio.vs_n_rho",
+    + ["E1.noise_ratio.4b.min", "E1.noise_ratio.4b.max",
+       "E1.noise_ratio.median", "E1.noise_ratio.vs_n_rho",
        "E1.noise_ratio.vs_n_rho_ci_lo", "E1.noise_ratio.vs_n_rho_ci_hi"]
 )
 
@@ -707,17 +600,9 @@ def test_aggregate_e1_on_a_minimal_tree(tmp_path, capsys):
     assert "derived from sweep_n4 (fixed budget B=8, K=2)" in keys["E1.fixed_b8.a2.4b.rel"]["note"]
     assert "derived from sweep_n4" in keys["E1.per_decision_n4.a2.4b.rel"]["note"]
 
-    # the paired difference
-    delta = sh.paired_cell_delta(made[("a2", 8)], made[("a2", 3)],
-                                 n_boot=aggregate_e1.N_BOOT, seed=aggregate_e1.SEED)
-    assert keys["E1.sweep_n.a2.4b.delta_n8_n3"]["value"] == pytest.approx(delta.delta)
-    assert keys["E1.sweep_n.a2.4b.delta_n8_n3"]["n"] == delta.n_pairs
-    assert keys["E1.sweep_n.a2.4b.delta_n8_n3_ci_lo"]["value"] == pytest.approx(delta.ci_lo)
-    assert len(keys["E1.sweep_n.a2.4b.delta_n8_n3"]["source"]) == 2
-
     # every ignored directory and every refusal is reported once
     assert "not_a_workflow" in err
-    assert "fixed_b8 is retired" in err or "is retired by the results layout" in err
+    assert "fixed_b8 holds a collection this script no longer reads" in err
     assert "E1.per_decision_n4.a3.4b.wgv: not a manifest key" in err
     assert err.count("ignored:") >= 2
 
@@ -741,19 +626,19 @@ def test_aggregate_e1_runs_as_a_module(tmp_path):
 
 
 # -------------------------
-# the two E1 trees (2026-09-15)
+# the two E1 trees
 #
-# `E1` is the question-pool study the paper reports and `E1_math500all` the
-# full-suite appendix comparison. They have the same layout and are different
-# measurements, so the appendix tree writes `E1app.*`.
+# `E1` is the question-pool study the paper reports and `E1_math500all` the same
+# sweep over all of MATH500. They have the same layout and are different
+# measurements, so the full-suite tree writes `E1full.*`.
 # -------------------------
 
 
-def _appendix_manifest_keys():
-    return [k.replace("E1.", "E1app.", 1) for k in E1_MANIFEST_KEYS]
+def _full_suite_manifest_keys():
+    return [k.replace("E1.", "E1full.", 1) for k in E1_MANIFEST_KEYS]
 
 
-def test_the_appendix_tree_under_the_default_prefix_is_refused(tmp_path, capsys):
+def test_the_full_suite_tree_under_the_default_prefix_is_refused(tmp_path, capsys):
     root = os.path.join(str(tmp_path), "E1_math500all")
     build_e1_tree(root)
     manifest_path = os.path.join(str(tmp_path), "manifest.json")
@@ -765,35 +650,35 @@ def test_the_appendix_tree_under_the_default_prefix_is_refused(tmp_path, capsys)
                               "--out", out_path]) == 2
     assert not os.path.exists(out_path)
     err = capsys.readouterr().err
-    assert "appendix tree E1_math500all" in err
-    assert "--key_prefix E1app" in err
+    assert "full-suite tree E1_math500all" in err
+    assert "--key_prefix E1full" in err
     # the refusal is the same whether it is reached through the CLI or the library
     assert aggregate_e1.key_prefix_refusal(root, "E1") is not None
-    assert aggregate_e1.key_prefix_refusal(root, "E1app") is None
+    assert aggregate_e1.key_prefix_refusal(root, "E1full") is None
     assert aggregate_e1.key_prefix_refusal(root + os.sep, "E1") is not None
     with pytest.raises(ValueError):
         aggregate_e1.build_e1_summary(root, fake_manifest(E1_MANIFEST_KEYS))
 
 
-def test_the_appendix_prefix_renames_every_key(tmp_path):
+def test_the_full_suite_prefix_renames_every_key(tmp_path):
     root = os.path.join(str(tmp_path), "E1_math500all")
     build_e1_tree(root)
     manifest_path = os.path.join(str(tmp_path), "manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as fh:
-        json.dump(fake_manifest(_appendix_manifest_keys()), fh)
+        json.dump(fake_manifest(_full_suite_manifest_keys()), fh)
     out_path = os.path.join(str(tmp_path), "summary.json")
 
     assert aggregate_e1.main(["--results", root, "--manifest", manifest_path,
-                              "--out", out_path, "--key_prefix", "E1app"]) == 0
+                              "--out", out_path, "--key_prefix", "E1full"]) == 0
     with open(out_path, "r", encoding="utf-8") as fh:
         summary = json.load(fh)
 
     assert summary["keys"]
-    assert all(k.startswith("E1app.") for k in summary["keys"])
+    assert all(k.startswith("E1full.") for k in summary["keys"])
     assert not any(k.startswith("E1.") for k in summary["keys"])
     # the experiment name is the measurement's, the prefix is the tree's
     assert summary["experiment"] == "E1"
-    assert summary["key_prefix"] == "E1app"
+    assert summary["key_prefix"] == "E1full"
     assert summary["results_root"].endswith("E1_math500all")
     assert "\\" not in summary["results_root"]
 
@@ -802,26 +687,26 @@ def test_the_two_trees_write_the_same_values_under_different_names(tmp_path):
     """Nothing but the key names changes: the same buckets under the two prefixes
     give the same numbers, which is what makes the rename safe."""
     pool = os.path.join(str(tmp_path), "E1")
-    appendix = os.path.join(str(tmp_path), "E1_math500all")
+    full_suite = os.path.join(str(tmp_path), "E1_math500all")
     build_e1_tree(pool)
-    build_e1_tree(appendix)
-    man = fake_manifest(E1_MANIFEST_KEYS + _appendix_manifest_keys())
+    build_e1_tree(full_suite)
+    man = fake_manifest(E1_MANIFEST_KEYS + _full_suite_manifest_keys())
 
     a = aggregate_e1.build_e1_summary(pool, man).payload()
-    b = aggregate_e1.build_e1_summary(appendix, man, key_prefix="E1app").payload()
+    b = aggregate_e1.build_e1_summary(full_suite, man, key_prefix="E1full").payload()
 
-    assert set(b["keys"]) == {k.replace("E1.", "E1app.", 1) for k in a["keys"]}
+    assert set(b["keys"]) == {k.replace("E1.", "E1full.", 1) for k in a["keys"]}
     for key, entry in a["keys"].items():
-        other = b["keys"][key.replace("E1.", "E1app.", 1)]
+        other = b["keys"][key.replace("E1.", "E1full.", 1)]
         assert other["value"] == entry["value"]
         assert other["n"] == entry["n"]
         assert other["unit"] == entry["unit"]
 
 
 def test_the_prefix_only_renames_the_builders_own_experiment_segment():
-    man = fake_manifest(["E1app.sweep_n.a2.4b.n4.rel", "E1b.noise_law.max_dev_pct"])
-    builder = aggregate_e1.SummaryBuilder("E1", "script", man, key_prefix="E1app")
-    assert builder.key("E1.sweep_n.a2.4b.n4.rel") == "E1app.sweep_n.a2.4b.n4.rel"
+    man = fake_manifest(["E1full.sweep_n.a2.4b.n4.rel", "E1b.noise_law.max_dev_pct"])
+    builder = aggregate_e1.SummaryBuilder("E1", "script", man, key_prefix="E1full")
+    assert builder.key("E1.sweep_n.a2.4b.n4.rel") == "E1full.sweep_n.a2.4b.n4.rel"
     assert builder.key("E1b.noise_law.max_dev_pct") == "E1b.noise_law.max_dev_pct"
     assert builder.key("no_dot") == "no_dot"
     # a builder with no prefix is the old behaviour exactly
@@ -830,16 +715,15 @@ def test_the_prefix_only_renames_the_builders_own_experiment_segment():
 
 
 def test_the_skip_lines_name_the_keys_the_tree_would_have_written(tmp_path, capsys):
-    """An operator reading stderr of the appendix run must not be sent looking
+    """An operator reading stderr of the full-suite run must not be sent looking
     for `E1.*` keys that run never writes."""
     root = os.path.join(str(tmp_path), "E1_math500all")
     build_e1_tree(root)
-    aggregate_e1.build_e1_summary(root, fake_manifest(_appendix_manifest_keys()),
-                                  key_prefix="E1app")
+    aggregate_e1.build_e1_summary(root, fake_manifest(_full_suite_manifest_keys()),
+                                  key_prefix="E1full")
     err = capsys.readouterr().err
-    assert "skip E1app.per_decision_n4.4b.rel_{min,max,range}" in err
-    assert "skip E1app.sweep_n.4b.delta_n8_n3_min{,_ci_lo,_arm}" in err
-    assert "E1app: " in err
+    assert "skip E1full.per_decision_n4.4b.rel_{min,max,range}" in err
+    assert "E1full: " in err
     assert "skip E1." not in err
 
 
@@ -883,48 +767,6 @@ def test_aggregate_e1b_on_a_minimal_tree(tmp_path, capsys):
     assert "seedB" in err and "carry this cell" in err
 
 
-def test_aggregate_e1c_temp_on_a_minimal_tree(tmp_path, capsys):
-    rng = np.random.default_rng(91)
-    root = os.path.join(str(tmp_path), "E1c")
-    texts = ["same answer", "same answer", "a different answer", "yet another"]
-    for name, ps in (("t070_n4", [0.2, 0.4, 0.6, 0.8]), ("t100_n8", [0.5] * 8)):
-        buckets = bernoulli_cell(ps, 4, rng, 20, prefix=name)
-        if name == "t070_n4":
-            for b in buckets:
-                for cand, text in zip(b["candidates"], texts):
-                    cand["action_text"] = text
-        write_jsonl(os.path.join(root, "temp", name, "buckets.jsonl"), buckets)
-    for name in ("calib", "holdout"):
-        write_jsonl(os.path.join(root, "band", name, "buckets.jsonl"),
-                    bernoulli_cell([0.2, 0.5, 0.8], 4, rng, 15, prefix=name))
-    os.makedirs(os.path.join(root, "temp", "t999_n4"), exist_ok=True)
-
-    keys = ["E1c.temp.%s.%s" % (cond, q)
-            for cond in ("t070", "t085", "t100", "t100_n8") for q in ("dup_rate", "rel")]
-    keys.append("E1c.band.trigger_rel")
-    manifest_path = os.path.join(str(tmp_path), "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as fh:
-        json.dump(fake_manifest(keys), fh)
-    out_path = os.path.join(str(tmp_path), "summary.json")
-
-    assert aggregate_e1c_temp.main(["--results", root, "--manifest", manifest_path,
-                                    "--out", out_path]) == 0
-    with open(out_path, "r", encoding="utf-8") as fh:
-        summary = json.load(fh)
-    err = capsys.readouterr().err
-
-    written = summary["keys"]
-    assert set(written) <= set(keys)
-    assert written["E1c.temp.t070.dup_rate"]["value"] == pytest.approx(0.5)
-    assert written["E1c.temp.t070.dup_rate"]["n"] == 20
-    assert written["E1c.temp.t070.rel"]["unit"] == "spearman"
-    assert "E1c.temp.t100_n8.rel" in written
-    assert "E1c.band.trigger_rel" not in written
-    assert "band subset calib: rel=" in err
-    assert "band subset holdout: rel=" in err
-    assert "t999_n4 is not a sweep condition" in err
-
-
 def _two_alternative_hand_reading(buckets):
     """The branching-2 cell, computed from the raw returns without the module.
 
@@ -953,7 +795,7 @@ def _two_alternative_hand_reading(buckets):
 
 
 def test_two_alternative_rows_are_the_agreement_rate_and_its_correlation(tmp_path, capsys):
-    """The maintainers' decision of 2026-09-15: the sweep row of a branching-2 cell is the direction
+    """The sweep row of a branching-2 cell is the direction
     agreement rate, the fixed-budget row of mt4 is the mean correlation of the
     same pool, and the two are the same reading (mean rho = 2 x agreement - 1).
     """
@@ -1002,60 +844,6 @@ def test_two_alternative_rows_are_the_agreement_rate_and_its_correlation(tmp_pat
     for key in ("E1.sweep_n.mt4.4b.n2.rel", "E1.fixed_b8.mt4.4b.rel"):
         assert aggregate_e1.N2_NOTE in keys[key]["note"]
     assert "derived from sweep_n2 (fixed budget B=8, K=4)" in mt4["note"]
-    assert "the maintainers decide that convention" not in capsys.readouterr().err
-
-
-def test_arm_display_names_are_the_six_printed_names():
-    """The name table the manifest's name keys print."""
-    assert aggregate_e1.ARM_DISPLAY_NAMES == {
-        "a2": "two-agent",
-        "a3": "three-agent",
-        "mt4": "four-turn",
-        "branch": "branching",
-        "c5": "five-agent chain",
-        "c10": "ten-agent chain",
-    }
-    assert sorted(aggregate_e1.ARM_DISPLAY_NAMES) == sorted(aggregate_e1.WORKFLOWS)
-    assert sorted(aggregate_e1.ARM_DISPLAY_NAMES) == sorted(aggregate_e1.PD_WORKFLOWS)
-
-
-def test_delta_min_arm_writes_the_printed_workflow_name(tmp_path):
-    """The binding workflow of the branching criterion is written as its printed
-    name, and it is the workflow whose own delta key holds the smallest rise."""
-    rng = np.random.default_rng(111)
-    root = os.path.join(str(tmp_path), "E1")
-    for wf in aggregate_e1.PD_WORKFLOWS:
-        for n, ps in ((3, [0.25, 0.5, 0.75]),
-                      (8, [0.02, 0.15, 0.3, 0.45, 0.6, 0.72, 0.85, 0.98])):
-            write_jsonl(os.path.join(root, wf, "4b", "sweep_n%d" % n, "buckets.jsonl"),
-                        bernoulli_cell(ps, 4, rng, 12, prefix="%s_n%d_" % (wf, n)))
-
-    manifest_keys = (["E1.sweep_n.%s.4b.n%d.rel" % (wf, n)
-                      for wf in aggregate_e1.PD_WORKFLOWS for n in (3, 8)]
-                     + ["E1.sweep_n.%s.4b.delta_n8_n3%s" % (wf, tail)
-                        for wf in aggregate_e1.PD_WORKFLOWS for tail in ("", "_ci_lo")]
-                     + ["E1.sweep_n.4b.delta_n8_n3_min",
-                        "E1.sweep_n.4b.delta_n8_n3_min_ci_lo",
-                        "E1.sweep_n.4b.delta_n8_n3_min_arm"])
-    manifest_path = os.path.join(str(tmp_path), "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as fh:
-        json.dump(fake_manifest(manifest_keys), fh)
-    out_path = os.path.join(str(tmp_path), "summary.json")
-    assert aggregate_e1.main(["--results", root, "--manifest", manifest_path,
-                              "--out", out_path]) == 0
-    with open(out_path, "r", encoding="utf-8") as fh:
-        keys = json.load(fh)["keys"]
-
-    per_wf = {wf: keys["E1.sweep_n.%s.4b.delta_n8_n3" % wf]["value"]
-              for wf in aggregate_e1.PD_WORKFLOWS}
-    assert len(per_wf) == 6
-    binding = min(sorted(per_wf), key=lambda wf: per_wf[wf])
-    arm = keys["E1.sweep_n.4b.delta_n8_n3_min_arm"]
-    assert arm["value"] == aggregate_e1.ARM_DISPLAY_NAMES[binding]
-    assert arm["unit"] == "name"
-    assert arm["n"] == 6
-    assert keys["E1.sweep_n.4b.delta_n8_n3_min"]["value"] == pytest.approx(per_wf[binding])
-    assert binding in arm["note"]
 
 
 def test_summary_builder_refuses_what_the_results_layout_refuses(tmp_path, capsys):
@@ -1088,9 +876,9 @@ def test_load_buckets_reports_a_broken_line(tmp_path):
 
 
 # -------------------------
-# 9. the noise ratio read off each sweep cell's own halves
+# 7. the noise ratio read off each sweep cell's own halves
 #
-# Revision 19 of the preregistration (2026-09-15) reads the noise law off the E1
+# The noise law is read off the E1
 # sweep cells as well as off the E1b grid: the even and the odd replays of one
 # group are two independent estimates of the same advantage vector at the same
 # decision point, so a cell collected once already carries a noise measurement
@@ -1101,7 +889,7 @@ def test_load_buckets_reports_a_broken_line(tmp_path):
 
 def _hand_e1b_reading(bucket_a, bucket_b, ddof=0):
     """One group's E1b reading, transcribed from noise_law.group_noise as it stood
-    before `returns_noise` was factored out of it (2026-09-15).
+    before `returns_noise` was factored out of it.
 
     A second copy rather than a pinned constant: it can be read against the
     implementation line by line, and it catches a moved number on any data, not
@@ -1208,7 +996,7 @@ def test_the_e1b_cell_numbers_are_unchanged_by_the_shared_estimator():
 
 @pytest.mark.parametrize("n,c", [(2, 4), (3, 4), (4, 4), (6, 4), (8, 4), (4, 8), (8, 8)])
 def test_the_halves_reading_matches_the_law_on_data_built_to_it(n, c):
-    """The anchor of the whole reading, and the reason this work package has one.
+    """The reading lands on the closed form when its assumptions hold.
 
     Returns are drawn exactly under the model the prediction assumes: every
     alternative has the same return variance (Bernoulli(0.5), so sigma^2 = 0.25)
@@ -1218,7 +1006,7 @@ def test_the_halves_reading_matches_the_law_on_data_built_to_it(n, c):
     measures exactly that. Both sides of the ratio have to land on that closed
     form.
 
-    Read with the shipped defaults, which since 2026-09-15 keep the groups whose
+    Read with the shipped defaults, which keep the groups whose
     half came back flat. That matters to this check as much as to the data: the
     clause is a selection on the quantity being measured, so switching it on
     would move the mean away from the closed form with nothing wrong in the
@@ -1292,8 +1080,8 @@ def test_the_halves_reading_takes_the_count_clauses_and_counts_the_flat_one():
     The count clauses are shared: too few alternatives and too few replays drop
     a group from both. The two asymmetries are deliberate and go in opposite
     directions. A group with a flat half has no correlation and does have a noise
-    reading, so it stays here and is counted (the maintainers' decision of
-    2026-09-15). A group whose replays never vary has a perfectly good
+    reading, so it stays here and is counted. A group whose replays never vary has
+    a perfectly good
     correlation and no noise reading at all, because its predicted noise is zero
     and the ratio would divide by it.
     """
@@ -1347,10 +1135,9 @@ def test_the_flat_half_clause_lifts_the_halves_ratio():
     in ten come back with a flat half, against roughly one in eight at four
     alternatives.
 
-    This is the measurement the maintainers decided on (2026-09-15): the noise
-    reading keeps the flat-half groups, because that lift falls with the number
-    of alternatives and would plant a trend in exactly the quantity secondary
-    criterion a' tests. The clause stays reachable as a keyword, and every cell
+    The noise reading keeps the flat-half groups, because that lift falls with the
+    number of alternatives and would plant a trend in exactly the quantity
+    `ratio_vs_n` measures. The clause stays reachable as a keyword, and every cell
     reports the other pool's reading, so the sensitivity is never lost.
 
     The assertion is only on the direction and only at two alternatives, where
@@ -1383,7 +1170,7 @@ def test_the_flat_half_clause_lifts_the_halves_ratio():
 
 
 def test_the_cross_cell_readings():
-    """The three statements revision 19 makes over the cells: a median, a rank
+    """The three statements made over the cells: a median, a rank
     correlation against branching with an interval over cells, and a band test.
     """
     assert nl.RATIO_BAND == (0.7, 1.4)
@@ -1429,9 +1216,8 @@ def test_the_cross_cell_readings():
 
 def test_aggregate_e1_writes_the_halves_noise_ratio(tmp_path, capsys):
     """The keys the sweep gains, on the same minimal tree the other aggregator
-    tests use: one ratio and two bounds per cell, the median and the rank
-    correlation over cells, and the verdict of criterion b' printed rather than
-    written.
+    tests use: one ratio and two bounds per cell, the range, the median and the
+    rank correlation over cells, and the band reading printed rather than written.
     """
     root = os.path.join(str(tmp_path), "E1")
     made = build_e1_tree(root)
@@ -1469,17 +1255,22 @@ def test_aggregate_e1_writes_the_halves_noise_ratio(tmp_path, capsys):
         assert (keys[base + "_ci_lo"]["value"] <= keys[base]["value"]
                 <= keys[base + "_ci_hi"]["value"])
         # a cell holding flat-half groups keeps them and says what dropping them
-        # would have read (the maintainers' decision of 2026-09-15)
+        # would have read
         if rep["n_flat_half"]:
             assert "came back with a flat half and are kept" in keys[base]["note"]
             assert ("dropping them instead would read %.4f" % rep["ratio_flat_dropped"]
                     in keys[base]["note"])
     assert "replays per half" in keys["E1.noise_ratio.a2.4b.n4"]["note"]
 
-    # the three cross-cell readings
+    # the cross-cell readings
     usable = {cell: rep for cell, rep in expected.items() if rep["ratio"] is not None}
     ordered = sorted((wf, "4b", n) for (wf, n) in usable)
     values = [usable[(wf, n)]["ratio"] for (wf, _, n) in ordered]
+    for tail, value in (("min", min(values)), ("max", max(values))):
+        entry = keys["E1.noise_ratio.4b.%s" % tail]
+        assert entry["value"] == pytest.approx(value) and entry["n"] == len(values)
+        (wf, n), = [cell for cell, rep in usable.items() if rep["ratio"] == entry["value"]]
+        assert "attained at %s, branching %d" % (wf, n) in entry["note"]
     assert keys["E1.noise_ratio.median"]["value"] == pytest.approx(nl.ratio_median(values))
     assert keys["E1.noise_ratio.median"]["n"] == len(values)
     assert keys["E1.noise_ratio.median"]["unit"] == "ratio"
@@ -1493,33 +1284,33 @@ def test_aggregate_e1_writes_the_halves_noise_ratio(tmp_path, capsys):
     for key in ("E1.noise_ratio.median", "E1.noise_ratio.vs_n_rho"):
         assert "pooled across substrates" in keys[key]["note"]
 
-    # the verdict of criterion b' is printed and never written, and this tree has
-    # only two of the six workflows, so the line says it cannot be read yet
+    # the band reading is printed and never written, and this tree has only two of
+    # the six workflows, so the line says it cannot be read yet
     assert "E1.noise_ratio.n4_all_in_band" not in keys
-    assert "E1.noise_ratio.n4_all_in_band cannot be read yet" in err
-    assert "2 of the six workflows" in err
+    assert "the band test at branching 4 needs all six workflows: 2 of them" in err
 
 
-def test_the_appendix_tree_carries_the_cell_ratios_and_decides_nothing(tmp_path, capsys):
+def test_the_full_suite_tree_carries_the_cell_ratios_and_decides_nothing(tmp_path, capsys):
     """The halves reading is measured on both trees and decided on neither by a
-    script. The per-cell keys are renamed like every other cell key; the three
-    cross-cell keys belong to the question-pool tree, so the appendix run refuses
-    them the way it refuses any key its manifest does not define, and the verdict
-    line is not printed there at all.
+    script. The per-cell keys are renamed like every other cell key; the
+    cross-cell keys belong to the question-pool tree, so the full-suite run
+    refuses them the way it refuses any key its manifest does not define, and the
+    band line is not printed there at all.
     """
     root = os.path.join(str(tmp_path), "E1_math500all")
     build_e1_tree(root)
-    manifest = fake_manifest(_appendix_manifest_keys())
-    for key in ("E1app.noise_ratio.median", "E1app.noise_ratio.vs_n_rho",
-                "E1app.noise_ratio.vs_n_rho_ci_lo", "E1app.noise_ratio.vs_n_rho_ci_hi"):
+    manifest = fake_manifest(_full_suite_manifest_keys())
+    for key in ("E1full.noise_ratio.4b.min", "E1full.noise_ratio.4b.max",
+                "E1full.noise_ratio.median", "E1full.noise_ratio.vs_n_rho",
+                "E1full.noise_ratio.vs_n_rho_ci_lo", "E1full.noise_ratio.vs_n_rho_ci_hi"):
         manifest.pop(key, None)
 
-    payload = aggregate_e1.build_e1_summary(root, manifest, key_prefix="E1app").payload()
+    payload = aggregate_e1.build_e1_summary(root, manifest, key_prefix="E1full").payload()
     err = capsys.readouterr().err
 
-    ratios = [k for k in payload["keys"] if k.startswith("E1app.noise_ratio.")]
+    ratios = [k for k in payload["keys"] if k.startswith("E1full.noise_ratio.")]
     assert ratios
     assert all(".4b.n" in k for k in ratios)
-    assert "skip E1app.noise_ratio.median: not a manifest key" in err
-    assert "n4_all_in_band" not in err
+    assert "skip E1full.noise_ratio.median: not a manifest key" in err
+    assert "branching 4" not in err
     assert "skip E1." not in err

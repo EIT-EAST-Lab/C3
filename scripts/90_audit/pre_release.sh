@@ -39,6 +39,7 @@ check_no_bytecode_artifacts() {
       -not -path "${ROOT}/wandb/*" \
       -not -path "${ROOT}/models/*" \
       -not -path "${ROOT}/artifacts/*" \
+      -not -path "${ROOT}/results/*" \
       2>/dev/null
   )
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "c3-marl-llm"
-version = "0.3.1"
+version = "0.3.2"
 description = "Official implementation of C3, credit assignment by counterfactual continuation for LLM agent teams."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,27 +16,19 @@ authors = [
 # Core: the minimum needed to import the `c3` package and to run the unit tests
 # and the fixture smokes on a CPU-only machine. Measured, not guessed; see
 # requirements/cpu.lock.txt for the resolved versions.
-#
-# `latex2sympy2` is deliberately absent. Two optional modules import it at module
-# level (c3/envs/math/backends/marft/grader.py and parse_utils_qwen.py) but the
-# maintainers' training environment never had it, so those modules resolve to the
-# guarded ImportError stubs in c3/envs/math/backends/marft/__init__.py. Installing
-# it would silently switch the math scorer onto a different extraction path.
 dependencies = [
   "PyYAML>=6.0",
   "numpy>=1.26",
   "scipy>=1.11",
   "torch>=2.4",
   "sympy>=1.12",
-  "regex>=2023.10.3",
-  "word2number>=1.1",
   "pylatexenc>=2.10",
 ]
 
 [project.optional-dependencies]
 # CPU tier: everything the documented CPU quickstart needs on top of the core.
-# Enables dataset preparation, the real-data smoke test, the analysis and
-# plotting tooling, and the release gate. No GPU required.
+# Enables dataset preparation, the real-data smoke test, the analysis tooling,
+# and the release gate. No GPU required.
 cpu = [
   "transformers>=4.44",
   "datasets>=3.0",
@@ -44,7 +36,6 @@ cpu = [
   "pyarrow>=15.0",
   "evalplus>=0.3.1",
   "math-verify>=0.5.2",
-  "matplotlib>=3.8",
 ]
 
 # GPU tier: the training and paper-reproduction stack. Needs NVIDIA GPUs.
@@ -57,6 +48,7 @@ train = [
   "accelerate>=1.0",
   "transformers>=4.44",
   "datasets>=3.0",
+  "math-verify>=0.5.2",
   "torchdata>=0.10",
   "tqdm>=4.66",
   "requests>=2.31",

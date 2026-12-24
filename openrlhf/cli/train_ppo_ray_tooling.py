@@ -47,6 +47,10 @@ _RAY_MEMORY_USAGE_THRESHOLD_DEFAULT = "0.99"
 
 # C3 ablation knobs (Step2): baseline mode switch.
 _C3_BASELINE_MODES: Tuple[str, ...] = ("loo", "full_mean")
+# Group within which C3's per-message credit is standardized (when std normalization is on):
+# "question" = all messages of one question across roles (MAGRPO's joint_action group);
+# "sibling" = the alternatives at one decision point.
+_C3_ADV_NORM_SCOPES: Tuple[str, ...] = ("question", "sibling")
 
 # C3 fanout examples (2-role 2A, K=8) used in error messages/help.
 _C3_FANOUT_EXAMPLE_NESTED = "2,4"
@@ -77,10 +81,14 @@ def _safe_float(v, default: float) -> float:
 
 
 def _normalize_choice(value: Optional[str], allowed: Tuple[str, ...], default: str) -> str:
+    """The option in lower case, or its default when it is unset. An unknown value stops the
+    run: argparse checks the command line, but a task file reaches this without that check."""
     if _is_unset(value):
         return default
     v = str(value).lower().strip()
-    return v if v in allowed else default
+    if v not in allowed:
+        raise SystemExit(f"[C3][FAIL-FAST] unknown option value {value!r}; the choices are: {', '.join(allowed)}")
+    return v
 
 
 def _read_text(path: str) -> Optional[str]:
@@ -485,8 +493,8 @@ def _should_dump(self):
     alg = getattr(getattr(self, "args", None), "marl_algorithm", None)
     return str(alg or "").lower().strip() == "c3"
 
-def _patched(self, rollout_samples):
-    exps = _ORIG(self, rollout_samples)
+def _patched(self, rollout_samples, *args, **kwargs):
+    exps = _ORIG(self, rollout_samples, *args, **kwargs)
 
     path = os.environ.get("OPENRLHF_DUMP_FIRST_C3_BATCH", "").strip()
     if (not path) or (not _should_dump(self)):
@@ -598,6 +606,7 @@ _TASK_DEFAULT_KEYS: Tuple[str, ...] = (
     "c3_credit_variant",
     "c3_va_alpha",
     "c3_baseline_mode",
+    "c3_adv_norm_scope",
     "c3_no_replay",
     # Q-critic controls
     "critic_ctx_limit",
@@ -619,6 +628,23 @@ _TASK_DEFAULT_KEYS: Tuple[str, ...] = (
     "magrpo_adv_unit",
 )
 
+#: The value of an option of `_TASK_DEFAULT_KEYS` that neither the command line nor the task
+#: file sets, for the options whose consumers read a value rather than None. Their argparse
+#: default is None, so that a value in the task file is not taken for one the user passed.
+_HARD_DEFAULTS: Dict[str, object] = {
+    "c3_credit_variant": "reward_only",
+    "critic_ctx_limit": 2560,
+    "critic_forward_bs": 4096,
+    "q_critic_learning_rate": 5e-5,
+    "q_critic_train_batch_size": 512,
+    "c3_critic_loss_type": "bce",
+}
+
+
+def _apply_hard_defaults(args) -> None:
+    for k, v in _HARD_DEFAULTS.items():
+        if _is_unset(getattr(args, k, None)):
+            setattr(args, k, v)
 
 
 def _merge_task_defaults_into_args(args, task_spec) -> None:
@@ -878,6 +904,9 @@ def _normalize_c3_algorithm_args(args) -> None:
     if not roles_topo:
         # Still normalize baseline_mode to a stable value for downstream cfg (no-op otherwise).
         args.c3_baseline_mode = _normalize_choice(getattr(args, "c3_baseline_mode", None), _C3_BASELINE_MODES, "loo")
+        args.c3_adv_norm_scope = _normalize_choice(
+            getattr(args, "c3_adv_norm_scope", None), _C3_ADV_NORM_SCOPES, "question"
+        )
         return
 
     def _parse_fanout(v):
@@ -917,6 +946,11 @@ def _normalize_c3_algorithm_args(args) -> None:
         getattr(args, "c3_baseline_mode", None),
         allowed=_C3_BASELINE_MODES,
         default="loo",
+    )
+    args.c3_adv_norm_scope = _normalize_choice(
+        getattr(args, "c3_adv_norm_scope", None),
+        allowed=_C3_ADV_NORM_SCOPES,
+        default="question",
     )
 
     fanout = _parse_fanout(getattr(args, "c3_fanout", None))
@@ -1201,6 +1235,7 @@ def normalize_args(args) -> Dict[str, object]:
         task_spec = load_task(args.c3_task)
         ctx["task_spec"] = task_spec
         _merge_task_defaults_into_args(args, task_spec)
+    _apply_hard_defaults(args)
 
     # Step6: accept legacy --c3_fanout_list scripts without changing training logic.
     _apply_c3_fanout_list_alias(args)
@@ -1422,6 +1457,17 @@ def _add_c3_args(p: argparse.ArgumentParser) -> None:
         choices=list(_C3_BASELINE_MODES),
         help="C3 baseline mode: loo (default) or full_mean (No LOO ablation).",
     )
+    c3_group.add_argument(
+        "--c3_adv_norm_scope",
+        type=str,
+        default=None,
+        choices=list(_C3_ADV_NORM_SCOPES),
+        help=(
+            "Group within which C3's per-message credit is standardized: question (default; all "
+            "messages of one question across roles, the group MAGRPO normalizes within) or sibling "
+            "(the alternatives at one decision point). Ignored with --no_advantage_std_norm."
+        ),
+    )
 
     # Step2: ablation knob (No replay).
     c3_group.add_argument(
@@ -1437,7 +1483,7 @@ def _add_c3_args(p: argparse.ArgumentParser) -> None:
     c3_group.add_argument(
         "--c3_credit_variant",
         type=str,
-        default="reward_only",
+        default=None,
         choices=["reward_only", "value_assisted", "value_only"],
         help=(
             "C3 credit variant. reward_only (the default) is C3 as the paper defines it: credit "
@@ -1452,13 +1498,14 @@ def _add_c3_args(p: argparse.ArgumentParser) -> None:
         help="Value-assisted baseline mixing coefficient alpha in [0,1] (default=1.0).",
     )
 
-    c3_group.add_argument("--critic_ctx_limit", type=int, default=2560)
-    c3_group.add_argument("--critic_forward_bs", type=int, default=4096)
+    # Their defaults are in _HARD_DEFAULTS, so that a task file can set them.
+    c3_group.add_argument("--critic_ctx_limit", type=int, default=None, help="Default: 2560.")
+    c3_group.add_argument("--critic_forward_bs", type=int, default=None, help="Default: 4096.")
     c3_group.add_argument("--critic_preamble_path", type=str, default=None)
 
     c3_group.add_argument("--q_critic_pretrain", type=str, default=None)
-    c3_group.add_argument("--q_critic_learning_rate", type=float, default=5e-5)
-    c3_group.add_argument("--q_critic_train_batch_size", type=int, default=512)
+    c3_group.add_argument("--q_critic_learning_rate", type=float, default=None, help="Default: 5e-5.")
+    c3_group.add_argument("--q_critic_train_batch_size", type=int, default=None, help="Default: 512.")
     c3_group.add_argument(
         "--q_critic_token_cache_size",
         type=int,
@@ -1475,7 +1522,9 @@ def _add_c3_args(p: argparse.ArgumentParser) -> None:
         ),
     )
 
-    c3_group.add_argument("--c3_critic_loss_type", type=str, choices=["bce", "mse"], default="bce")
+    c3_group.add_argument(
+        "--c3_critic_loss_type", type=str, choices=["bce", "mse"], default=None, help="Default: bce."
+    )
 
     # Step2: dump args must align with rollout_generator._dump_enabled() semantics.
     c3_group.add_argument("--dump_rollouts_jsonl_path", type=str, default=None)
@@ -1491,20 +1540,8 @@ def _add_c3_args(p: argparse.ArgumentParser) -> None:
         default=None,
         help="Compact rollouts JSONL dump (analysis-friendly, smaller IO).",
     )
-    c3_group.add_argument(
-        "--dump_rollouts_max_experiences",
-        type=int,
-        default=1,
-        help="Max experiences to include per rollouts dump record (default: 1).",
-    )
 
     c3_group.add_argument("--dump_c3_batch_data_path", type=str, default=None)
-    c3_group.add_argument(
-        "--dump_c3_batch_data_max_rows",
-        type=int,
-        default=8,
-        help="Max rows to include per c3_batch_data dump record (default: 8).",
-    )
     c3_group.add_argument(
         "--keep_rollout_texts",
         action="store_true",
@@ -1522,9 +1559,9 @@ def _add_eval_and_ckpt_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--eval_steps", type=int, default=-1)
     p.add_argument(
         "--eval_at_start",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
-        help="Optionally run one evaluation at the very beginning of training (before any updates).",
+        help="Run one evaluation before the first update (--no-eval_at_start skips it).",
     )
     p.add_argument(
         "--eval_steps_offset",
@@ -1572,7 +1609,6 @@ def _add_deepspeed_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--ema_beta", type=float, default=0.992)
     p.add_argument("--zpg", type=int, default=1)
     p.add_argument("--adam_offload", action="store_true", default=False)
-    p.add_argument("--actor_init_on_gpu", action="store_true", default=False)
     p.add_argument("--attn_implementation", type=str, default="flash_attention_2")
     p.add_argument("--use_liger_kernel", action="store_true", default=False)
     p.add_argument("--grad_accum_dtype", type=str, default=None)
@@ -1661,7 +1697,6 @@ def _add_ppo_args(p: argparse.ArgumentParser) -> None:
 
     p.add_argument("--max_norm", type=float, default=1.0)
     p.add_argument("--l2", type=float, default=0.0)
-    p.add_argument("--ptx_coef", type=float, default=0.05)
     p.add_argument("--eps_clip", type=float, default=0.2)
     p.add_argument("--eps_clip_low_high", type=float, nargs=2, default=None)
     p.add_argument("--dual_clip", type=float, default=None)
@@ -1779,7 +1814,6 @@ def _add_logging_args(p: argparse.ArgumentParser) -> None:
     )
 
     p.add_argument("--use_tensorboard", type=str, default=None)
-    p.add_argument("--perf", action="store_true", default=False)
     p.add_argument("--use_ms", action="store_true", default=False)
 
 

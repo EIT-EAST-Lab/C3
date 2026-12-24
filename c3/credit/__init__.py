@@ -1,16 +1,13 @@
 # -*- coding: utf-8 -*-
-"""
-Credit assignment modules for MARL/C3.
+"""C3's credit assignment: from the returns of a rollout tree to one advantage per message.
 
-This package hosts the code that converts team-level reward into per-role
-advantages: C3's counterfactual credit assignment with a centralized Q-critic.
-The pipeline in OpenRLHF will:
-- Use a centralized critic (V or Q) to estimate counterfactual baselines
-- Convert team reward into per-role scalar advantages
-- Broadcast scalar advantages to token-level advantages for PPO updates
+`materialize.py` groups the messages of a tree by decision point, and `provider.py`
+gives every message its credit: the mean return of the continuations below it minus
+the mean of its siblings (leave-one-out, the paper's baseline). The credit variant
+`reward_only`, which is C3 as the paper defines it, reads nothing else and has no
+critic. `scoring.py` and `q_prompt.py` serve the two optional variants that add a
+learned Q-critic, `value_assisted` and `value_only`.
 
-NOTE:
-  Legacy diagonal counterfactual group construction (prepare_cf_groups / regenerate / variance gating)
-  was removed in the Rule-B nested rollout refactor. Rule-B credit assignment uses sibling-group
-  leave-one-out baselines (see provider.py + materialize.materialize_c3_tree_groups).
+`openrlhf/trainer/ppo_utils/experience_maker.py` calls the provider, standardizes the
+credit within each question, and broadcasts it to the tokens of the message.
 """

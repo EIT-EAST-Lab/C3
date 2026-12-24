@@ -1,6 +1,6 @@
 """The key table of the paper, configs/results_keys_v3.json.
 
-It lists the result keys arXiv:2603.06859v3 prints, each with its unit and the
+It lists the result keys arXiv:2603.06859 prints, each with its unit and the
 tables, figures or sections it appears in, and no value. It has the manifest's
 shape, so every aggregation accepts it as `--manifest`, and their help says so.
 """
@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from c3.analysis.rebuild import aggregate_e1, aggregate_e3a, aggregate_e5
+from c3.analysis.rebuild import aggregate_e1, aggregate_e1b, aggregate_e3a
 from c3.analysis.rebuild.summary import MANIFEST_HELP, RESULTS_KEYS_V3, key_refusal, load_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -62,7 +62,7 @@ def test_the_key_table_is_a_manifest_the_aggregations_accept() -> None:
 
 def test_every_manifest_help_points_at_the_key_table(capsys) -> None:
     assert RESULTS_KEYS_V3 in MANIFEST_HELP
-    for module in (aggregate_e1, aggregate_e3a, aggregate_e5):
+    for module in (aggregate_e1, aggregate_e1b, aggregate_e3a):
         try:
             module.main(["--help"])
         except SystemExit:

@@ -11,8 +11,7 @@ which of them is calling:
 - E1, the sweep. Each cell carries one replay set per group, and its even and
   odd replays are two independent estimates of the same advantage vector at the
   same decision point. Every scan cell therefore already carries a noise
-  measurement, which is what revision 19 of the preregistration (2026-09-15)
-  reads as its secondary criteria a' and b'. Nothing is rerun for it.
+  measurement, and nothing is rerun for it.
 
 For one group, given two sides A and B (two seeds, or the two halves):
 
@@ -32,14 +31,17 @@ B = n c / 2. There is no second expression to keep in step, and no budget is
 written down anywhere: it is counted off the buckets.
 
 The cell value is the mean ratio over its groups, with a percentile bootstrap
-interval over groups. The grid value `max_dev_pct` is the largest |ratio - 1| in
-percent and `worst_ratio` is the cell ratio farthest from one. The three
+interval over groups: each group is divided by the prediction its own sigma^2
+gives, and the ratios are averaged. A group whose replays all return the same
+value has sigma^2 = 0 and a prediction of zero, so it has no ratio and is left
+out; the number of groups that carry one is reported beside every ratio. The grid
+value `max_dev_pct` is the largest |ratio - 1| in percent and `worst_ratio` is
+the cell ratio farthest from one. The three
 cross-cell readings of the sweep (median, rank correlation against branching,
 and the band test at branching 4) are `ratio_median`, `ratio_vs_n` and
 `all_in_band`.
 
-Both conventions are the maintainers' decision of 2026-09-15 (analysis plan
-revision 10), and both follow from the derivation:
+Both conventions follow from the derivation:
 
 - the difference of the two advantage vectors has mean exactly zero, because a
   leave-one-out vector sums to zero, so the mean of squares is the estimator of
@@ -53,14 +55,21 @@ revision 10), and both follow from the derivation:
   which drives the ratio down whenever the alternatives differ in quality and
   has nothing to do with the estimator being right.
 
+What a ratio near one checks. Given the law, sigma^2 estimated from the same
+replays makes the expected ratio one whenever the replays of an alternative are
+independent draws, whatever the returns are and however deep the workflow is. So
+the ratio tests that independence, the assumption the law rests on: replays that
+share a seed or a cached continuation push it away from one. The law itself is
+derived, not measured.
+
 The halves reading adds no arithmetic of its own: it takes the split and the
 count clauses of the exclusion rule from splithalf.py (`even_odd_halves`), and
 the arithmetic from `returns_noise`, the same function E1b calls. It parts from
-the reliability estimator on one clause only, and deliberately (revision 19(h)
-of the preregistration, 2026-09-15): a group whose half came back flat stays in
-the noise pool, because the noise of a zero estimate is a real reading, while a
-constant vector has no ranking for a correlation to take. `cell_noise_ratio_halves`
-counts those groups and also reports what the cell would read without them.
+the reliability estimator on one clause only, and deliberately: a group whose
+half came back flat stays in the noise pool, because the noise of a zero estimate
+is a real reading, while a constant vector has no ranking for a correlation to
+take. `cell_noise_ratio_halves` counts those groups and also reports what the
+cell would read without them.
 
 Only numpy and the standard library plus this package's splithalf helpers are
 imported here.
@@ -107,16 +116,12 @@ __all__ = [
 PAIR_FIELDS = ("bucket_id", "question_id")
 
 # Element-wise convention of the measured noise: mean of squares, not an
-# unbiased sample variance (the maintainers' decision, analysis plan revision 10).
+# unbiased sample variance; the module docstring gives the reason.
 DDOF = 0
 
-# The band of the preregistered primary criterion of E1b ("all nine ratios inside
-# [0.7, 1.4]", the frozen analysis plan, restated as the primary criterion in
-# revision 19 of 2026-09-15). The same band decides the two secondary criteria
-# that revision reads off the sweep cells: a' wants the median of the cell ratios
-# inside it, b' wants every one of the six workflows at branching 4 inside it.
-# A band is a judgement and belongs to the preregistration; this constant only
-# spells it once so no caller retypes it.
+# The band the measured-over-predicted ratio is checked against. It applies to the
+# nine cells of the E1b grid, to the median of the sweep cells' ratios, and to the
+# six workflows at branching 4; this constant spells it once so no caller retypes it.
 RATIO_BAND = (0.7, 1.4)
 
 
@@ -274,20 +279,19 @@ def group_noise_halves(
     behind ONE half. At the planned four replays that is exactly two per half.
 
     `drop_flat_halves` is the third clause of that rule, and it is a keyword,
-    defaulting to OFF, because the two statistics do not need it equally
-    (revision 19(h) of the preregistration, 2026-09-15, which fixes this as the
-    implementation and leaves the criteria as they stand). The correlation needs
-    the clause: a constant advantage vector has no ranking, so the correlation is
-    undefined. The noise reading does not: Var(A_even - A_odd) / 2 is defined when
+    defaulting to OFF, because the two statistics do not need it equally. The
+    correlation needs the clause: a constant advantage vector has no ranking, so
+    the correlation is undefined. The noise reading does not:
+    Var(A_even - A_odd) / 2 is defined when
     one half came out flat, and dropping those groups is a selection on the very
     quantity being measured. A flat half is the case where one side's estimate is
     exactly zero, which is the low tail of the difference, so dropping them lifts
     the measured noise, and it lifts it hardest where flat halves are common, that
     is at few alternatives and few replays. That lift falls with the number of
     alternatives, so it would plant a downward trend in the ratio against
-    branching, which is exactly what secondary criterion a' of the preregistration
-    tests. Keeping the groups costs comparability with the reliability pool;
-    dropping them costs the criterion. `cell_noise_ratio_halves` reports the other
+    branching, which is exactly what `ratio_vs_n` measures. Keeping the groups costs
+    comparability with the reliability pool; dropping them costs that reading.
+    `cell_noise_ratio_halves` reports the other
     pool's reading beside this one, so the choice stays visible in the data
     (`test_the_flat_half_clause_lifts_the_halves_ratio` measures what it is worth).
     """
@@ -416,12 +420,12 @@ def cell_noise_ratio_halves(
 
 
 # -------------------------
-# the cross-cell readings of the sweep (revision 19, criteria a' and b')
+# the cross-cell readings of the sweep
 # -------------------------
 
 
 def in_band(value: Optional[float], band: Tuple[float, float] = RATIO_BAND) -> bool:
-    """Is one ratio inside the preregistered band, endpoints included."""
+    """Is one ratio inside the band, endpoints included."""
     if value is None or not np.isfinite(value):
         return False
     return band[0] <= float(value) <= band[1]
@@ -437,7 +441,7 @@ def all_in_band(values: Sequence[Optional[float]],
 
 
 def ratio_median(values: Sequence[float]) -> Optional[float]:
-    """Median of the cell ratios, the statistic criterion a' reads."""
+    """Median of the cell ratios."""
     if not values:
         return None
     return float(np.median(np.asarray(values, dtype=float)))

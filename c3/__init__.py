@@ -8,11 +8,10 @@ Subpackages:
   task       the loaders for the task and role files under `configs/`
   protocol   the role graph, the prompt renderer and the rollout generator
   credit     the counterfactual credit provider, its critic input and scoring
-  baselines  the comparison advantage calculators: MAPPO, MAGRPO, group baseline
+  baselines  the comparison advantage calculators: MAPPO and MAGRPO
   envs       task environments and their reward functions
   rewards    the reward provider registry the rollout generator builds from
-  analysis   offline replay, buckets, metrics and the rebuild study
-  reporting  the CLIs that turn run artifacts into the tables and figures
+  analysis   offline replay, buckets and the measurements of Sections 3 and 4
   utils      shared helpers: budget ledger, collision guard, environment check
 """
 

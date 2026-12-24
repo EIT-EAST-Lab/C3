@@ -42,6 +42,7 @@ ROOT_ONLY_EXCLUDE_DIRS = {
 NON_DISTRIBUTABLE_DIRS = {
     "data": "Generated datasets must not be committed",
     "artifacts": "Generated reports/plots must not be committed",
+    "results": "Measurement and evaluation results must not be committed",
     "ckpt": "Generated checkpoints must not be committed",
     "runs": "Generated run directories must not be committed",
     "wandb": "Generated Weights & Biases outputs must not be committed",

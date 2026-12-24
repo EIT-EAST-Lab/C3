@@ -1,34 +1,32 @@
 """c3.analysis.replay_batched
 
-Cross bucket batched counterfactual replay.
+Counterfactual replay: alternatives, replays and returns, one bucket or a whole
+cell at a time.
 
-`ReplayRunner.run_bucket` walks one bucket at a time, and for a workflow with
-more than two roles it asks the engine for one sequence per downstream role per
-replay. On a deep workflow that is hundreds of single sequence calls per
-decision point, which no inference engine can batch. This module keeps the
-semantics of `run_bucket` and only changes when the calls are issued: every
-bucket that needs a generation at the same stage is handed to the policy in one
-`sample_many` call.
+A deep workflow needs hundreds of sequences per decision point, one per
+downstream role per replay, and an engine can only batch what it is handed
+together. So every bucket of a call that needs a generation at the same stage is
+handed to the policy in one `sample_many` call. `ReplayRunner.run_bucket` is
+this module with a single bucket.
 
 Stages, in order:
 
   A. candidates: one prompt per bucket, n = the number of alternatives the
-     config asks for, with the same de-duplication and the same retry bound as
-     `run_bucket`. Forced actions, when the caller passes any, go in first and
-     are not sampled, exactly as in `run_bucket`. The stage is skipped whole
-     when the caller passes `reuse`: the alternatives then come from an earlier
-     bucket file and only stages B and C run, which is the second continuation
-     seed of E1b.
+     config asks for. Only distinct texts are kept, and a bucket that comes up
+     short is topped up for a bounded number of rounds. Forced actions, when the
+     caller passes any, go in first and are not sampled. The stage is skipped
+     whole when the caller passes `reuse`: the alternatives then come from an
+     earlier bucket file and only stages B and C run, which is the second
+     continuation seed of E1b.
   B. replays: for replay index r and for each role after the target role in
      topological order, one prompt per (bucket, candidate), n = 1.
   C. returns: one evaluator call per (bucket, candidate, replay).
 
 Seeds are derived from `batched_seed`, which is a pure function of the run seed,
-the bucket, the candidate index, the replay index and the role name. Two runs of
-this module over the same inputs therefore issue the same seeds in the same
-places, which is what the replay fidelity checks need. The scheme differs from
-the sequential one (that one derives a seed per bucket from the context hash),
-so every bucket built here records `meta.seed_scheme`.
+the bucket, the candidate index, the replay index and the role name. So the
+replays of one alternative are separate draws, two runs over the same inputs
+issue the same seeds in the same places, and a bucket gets the same seeds alone
+as inside a cell. Every bucket records the scheme in `meta.seed_scheme`.
 
 Nothing is written here: the caller receives the finished buckets, so a failure
 anywhere in the cell leaves no partial file behind.
@@ -225,9 +223,9 @@ def _collect_candidates(
 ) -> list[list[str]]:
     """Stage A: alternatives for the target role of every bucket.
 
-    Mirrors `run_bucket`: forced actions first, then unique texts only, the
-    optional first sample that puts a resampled action at j=0, and at most
-    `min(30, max(5, 2 * total_req))` rounds of topping up.
+    Forced actions first, then unique texts only, the optional first sample that
+    puts a resampled action at j=0, and at most `min(30, max(5, 2 * total_req))`
+    rounds of topping up.
     """
     candidates: list[list[str]] = [[] for _ in states]
     seen: list[set[str]] = [set() for _ in states]
@@ -237,8 +235,7 @@ def _collect_candidates(
     keys = [str(s.question_id) for s in states]
 
     # The forced actions go in ahead of every sampled alternative, so the E3a
-    # null arm is j=0 in every bucket. Same list for every bucket, so the
-    # `not candidates` guard of `run_bucket` becomes `not forced` here.
+    # null arm is j=0 in every bucket.
     if forced:
         for b in range(len(states)):
             _unique_extend(candidates[b], seen[b], forced, total_req)
@@ -306,18 +303,14 @@ def run_buckets_batched(
 ) -> list[Bucket]:
     """Build one bucket per restart state, batching every stage across buckets.
 
-    Same result shape as calling `runner.run_bucket(state, cfg)` for each state:
-    same de-duplication, same retry bound, same `include_real_as_j0` handling,
-    same `record_next_teammate` handling, same meta keys plus `seed_scheme`. The
-    sampled texts differ from the sequential path because the seeds are derived
-    differently, which is the point: the sequential path gives every replay of a
-    bucket the same seed.
+    The buckets come back in the order of the states. How the prompts are cut
+    into engine calls changes neither the prompts nor the seeds, so a cell built
+    at once and the same cell built one state at a time ask for the same things.
 
-    `forced_actions` is the `run_bucket` parameter of the same name, applied to
-    every bucket of the call: the texts are placed ahead of the sampled
-    alternatives, so the E3a null arm is j=0 everywhere. They count against
-    `cfg.num_candidates` exactly as they do in `run_bucket`, so a caller that
-    wants n sampled alternatives plus one injected arm asks for n + 1.
+    `forced_actions` applies to every bucket of the call: the texts are placed
+    ahead of the sampled alternatives, so the E3a null arm is j=0 everywhere.
+    They count against `cfg.num_candidates`, so a caller that wants n sampled
+    alternatives plus one injected arm asks for n + 1.
 
     `target_role` and `next_role` name the measured position. They must agree
     with `cfg`, which already carries them; a mismatch is refused rather than
@@ -401,8 +394,8 @@ def run_buckets_batched(
         )
 
     # Stage B. One dict of role outputs per (bucket, candidate, replay), grown
-    # role by role in topological order so that each role sees what the
-    # sequential path would have shown it.
+    # role by role in topological order so that each role sees every message
+    # written before its turn.
     keys = [str(state.question_id) for state in states]
     role_outputs: dict[tuple[int, int, int], dict[str, str]] = {}
     captured_next: dict[tuple[int, int, int], str | None] = {}

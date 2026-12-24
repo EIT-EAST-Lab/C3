@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """Emit, and optionally run, the bucket-generation cells of the E1 depth study.
 
-E1 measures the estimator itself on a frozen policy: for one workflow, one base
-model and one branching factor, it replays the alternatives already collected at
-the measured decision point and writes them as one bucket file. A cell is that
-triple (workflow, model, branching factor), and the full sweep is the cross
-product of the three lists below.
+E1 measures the estimator itself with the policy held fixed: for one workflow, one base
+model and one branching factor, it samples alternatives at the measured decision
+point, continues each of them to the terminal reward, and writes them as one
+bucket file. A cell is that triple (workflow, model, branching factor), and the
+full sweep is the cross product of the three lists below.
 
-Layout of the products, fixed by the results layout:
+Layout of the products:
 
     <results_root>/E1/<workflow>/<model>/sweep_n<n>/buckets.jsonl
 
@@ -24,11 +24,11 @@ Decision points come from `MATHPOOL`, the screened question pool, which is what
 the depth study measures on. Every workflow task file read here declares that
 suite, the two-agent arm included: `configs/tasks/math_a2.yaml` is the paper's
 own `configs/tasks/math.yaml` with the pool suite appended, so the task file a
-reader of the paper runs stays free of a suite that exists only after the
-screening pass.
+reader of the paper trains with keeps its own evaluation suites. How the pool was
+selected is in `question_pool.py`.
 
-The appendix comparison over the full MATH500 suite is the same sweep with two
-flags changed, and it writes its own tree so the two key sets cannot collide:
+The same sweep over all 500 problems of MATH500, instead of the question pool,
+takes two flags and writes its own tree, so the two key sets cannot collide:
 
     python scripts/70_rebuild/e1_cells.py --model_root /models \\
         --split MATH500 --results_root <root>/E1_math500all
@@ -40,7 +40,7 @@ Examples:
 
     # Run one cell.
     python scripts/70_rebuild/e1_cells.py --model_root /models \\
-        --results_root /abs/path/20_data/results --only a3/4b/3
+        --results_root /abs/path/results --only a3/4b/3
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ ANALYSIS_MODULE = "c3.analysis.analysis"
 DEFAULT_WORKFLOWS = "a2,a3,mt4,branch,c5,c10"
 DEFAULT_MODELS = "4b=Qwen3-4B-Instruct-2507,m2=Qwen3-8B"
 DEFAULT_NS = "2,3,4,6,8"
-DEFAULT_RESULTS_ROOT = "20_data/results"
+DEFAULT_RESULTS_ROOT = "results"
 DEFAULT_ANALYSIS_YAML = "configs/analysis.yaml"
 DEFAULT_SPLIT = "MATHPOOL"
 DEFAULT_COMPLETIONS = 4
@@ -76,7 +76,8 @@ DEFAULT_LIMIT = 500
 DEFAULT_SEED = 0
 DEFAULT_TIMEOUT_H = 6.0
 
-# The policy under measurement is the frozen supervised-fine-tuned checkpoint.
+# The policy under measurement is the released instruct model, before any training
+# here. `sft` is the method tag its buckets carry.
 POLICY_TAG = "sft"
 
 # Every workflow has its own task file, and every one of them declares MATHPOOL.
@@ -263,7 +264,7 @@ def build_meta(
     split: str,
     sampling: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Build the meta block the results layout requires on every bucket."""
+    """Build the meta block every bucket carries."""
     return {
         "workflow": workflow,
         "model": model,
@@ -278,7 +279,7 @@ def build_meta(
         "dataset": split,
         "question_order_seed": int(seed),
         "include_real_as_j0": bool(sampling["include_real_as_j0"]),
-        # generation-time context is the transitive ancestors of a role (results layout revision 2)
+        # generation-time context is the transitive ancestors of a role
         "context_scope": "ancestors",
     }
 
@@ -481,7 +482,7 @@ def run_cells(cells: Sequence[Cell], *, timeout_s: float, overwrite: bool) -> Li
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python scripts/70_rebuild/e1_cells.py",
-        description="Emit or run the E1 bucket-generation cells of the rebuild study.",
+        description="Emit or run the E1 bucket-generation cells (Section 3 of the paper).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

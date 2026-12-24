@@ -47,5 +47,5 @@ body:
       label: Preflight checks
       options:
         - label: I ran `bash scripts/90_audit/pre_release.sh`
-        - label: I ran `bash scripts/30_smoke/smoke.sh`
-        - label: I verified data files via `bash scripts/10_data/prepare_all.sh --out_dir data --strict 1`
+        - label: I ran `bash scripts/30_smoke/smoke.sh --task tests/fixtures/tasks/mini_math.yaml --limit 1 --print_example 0`
+        - label: If the bug involves prepared data, I ran `bash scripts/10_data/prepare_all.sh --out_dir data --strict 1`

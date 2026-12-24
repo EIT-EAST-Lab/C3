@@ -1,12 +1,11 @@
 # c3/analysis/rebuild/aggregate_e2.py
 """
-E2 aggregation: scan the training arms, write 20_data/results/E2/summary.json.
+E2 aggregation: scan the training arms, write results/E2/summary.json.
 
     python -m c3.analysis.rebuild.aggregate_e2 \
-        --results 20_data/results/E2 --manifest results/manifest.json --out summary.json
+        --results results/E2 --manifest configs/results_keys_v3.json --out summary.json
 
-Directory layout (the results layout, section 2, in the shape the platform
-writes since 2026-09-19):
+Directory layout:
 
     <results>/<arm>/<method>/train_s<k>/eval_s<j>/final_eval_record.json
     <results>/<arm>/<method>/train_s<k>/{run_config.json, compute.json, budget_ledger.jsonl,
@@ -20,8 +19,8 @@ is multiplied by 100 once, here, on the way in.
 
 A damaged record stops the run
 ------------------------------
-An evaluation seed with no record in it yet is the normal state of a tree the
-platform is still filling, and it is passed over. A record file that is there
+An evaluation seed with no record in it yet is the normal state of a tree that
+is still being filled, and it is passed over. A record file that is there
 and cannot be trusted is not: by default this script writes nothing at all and
 exits `EXIT_BROKEN_RECORDS`, naming every such file and why. Untrusted means it
 does not parse, its schema is not `RECORD_SCHEMA`, it lacks one of
@@ -29,12 +28,9 @@ does not parse, its schema is not `RECORD_SCHEMA`, it lacks one of
 accuracy, or its size is more than `RECORD_SIZE_TOLERANCE` of the median away
 from the records beside it.
 
-The rule exists because of what happened on 2026-09-22: a transfer stopped and
-left one of MAPPO's five records at a quarter of its size, and the aggregation
-reported the mean of the other four, with `n` at 4 and a note that still said
-five evaluation runs. One line on stderr said the file had been ignored and the
-exit code was still zero, which is a warning that has to be read by a person to
-work. `--allow-broken-records` asks for the old behaviour on purpose, and then
+The rule exists because a transfer that stops midway leaves a record at a
+fraction of its size, and the mean of the remaining records then looks like a
+complete one. `--allow-broken-records` reads past such files on purpose, and then
 every key of the affected arm carries `BROKEN_SKIPPED_NOTE`: how many records
 were damaged and which, beside the `n` that says how many were read.
 
@@ -52,7 +48,7 @@ choice is explicit rather than inferred from the data's shape:
 - more than one training seed (`full`): each training seed is first reduced to
   the mean of its evaluation runs, and the mean, the standard deviation and the
   paired tests are taken over the training seeds. `n` is the number of training
-  seeds. The paired reading follows `30_analysis/local/paired_n5_local.py`: the
+  seeds. The paired reading is the
   two-sided paired t test of `scipy.stats.ttest_rel`, a 95 percent interval
   `mean +/- t(0.975, n-1) * sd(differences) / sqrt(n)`, and Holm over the four
   main benchmarks, with `avg4` tested outside that family.
@@ -76,8 +72,8 @@ neither feeds a manifest key:
   the two named below; the rest of the block is reported and nothing more.
 - `curve` is `c3.analysis.rebuild.e2_curves` on the same directory: the
   evaluation points the trainer wrote while it trained (`--eval_every_ratio
-  0.25`, four per run). Preregistration revision 18 (d) keeps them out of every
-  reported number, so they are carried for plotting and nothing else. Each
+  0.25`, four per run). They stay out of every reported number and are carried
+  for plotting and nothing else. Each
   block also carries `bench_of_suite`, the part of the curve's suite names that
   the manifest's bench segments cover, so a plot can be labelled the way the
   tables are. A run whose metrics file never reached the results tree still has
@@ -93,25 +89,19 @@ either way, and neither state is an error.
 
 What this script does not write
 -------------------------------
-- Verdict keys (`E2.*.paired`, `E2.a2_code.margin`). Filling a verdict is the
-  maintainers' action; `summary.key_refusal` refuses the unit mechanically.
+- Verdict keys (`E2.*.paired`, `E2.a2_code.margin`); `summary.key_refusal`
+  refuses the unit mechanically.
 - In interim mode, `*.ci_lo`, `*.ci_hi`, `*.p` and `*.p_holm`. See above.
-- `E2.depth_cost.*` and `E2.ablation.*`, which need arms this round does not
-  have.
 - Every compute key but `E2.<arm>.compute.<method>.train_tokens_M` and
-  `.wall_clock_h`. Those two used to be left empty because which quantity of the
-  `tokens` block they name was a decision about the paper; the decision is now
-  on record, so this script writes
-  them: `train_tokens_M` is `totals.total_tokens_M`, prompt plus generated,
+  `.wall_clock_h`: `train_tokens_M` is `totals.total_tokens_M`, prompt plus generated,
   which is the reading the paper's compute table reports and therefore
   comparable across rounds, and `wall_clock_h` is the ledger span summed over
-  the run's contiguous training segments, so a run stopped and resumed on
-  another container does not bill the stop as training
-  (`e2_tokens.ledger_segments`). Each is
+  the run's contiguous training segments, so a run stopped and resumed later
+  does not bill the stop as training (`e2_tokens.ledger_segments`). Each is
   written from the run it was read off, under that run's own arm and method, so
   a three-agent key is never filled with a two-agent number. `gen_tokens_M`,
-  `cont_tokens_M` and `eval_tokens_M` stay empty for the earlier reason, which
-  the decision did not touch: they split the account by position in the rollout
+  `cont_tokens_M` and `eval_tokens_M` stay empty: they split the account by
+  position in the rollout
   tree and by stage, and no file of a run records that split
   (`e2_tokens.STRUCTURAL_GAPS`). The `*_saving_pct` keys are a ratio between two
   methods and wait until both of them have an account.
@@ -130,7 +120,6 @@ Only numpy, scipy and the standard library are imported (through this package).
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 import os
@@ -188,49 +177,45 @@ __all__ = [
 ARMS = ("a2_4b", "a3_4b", "a2_m2", "a3_m2", "a2_code")
 
 #: Method directory names, which are also the method segment of every key.
-METHODS = ("sft", "ppo1a", "mappo", "magrpo", "ccpo", "c3")
+METHODS = ("sft", "mappo", "magrpo", "c3")
 
 #: How the manifest spells a method when a key's value is a name.
 METHOD_NAMES = {
     "sft": "SFT start",
-    "ppo1a": "single-agent PPO",
     "mappo": "MAPPO",
     "magrpo": "MAGRPO",
-    "ccpo": "CCPO",
     "c3": "C3",
 }
 
 #: The baselines `E2.<arm>.strongest_baseline.name` ranges over (its manifest note).
-#: The preregistered methods and only those: a supplementary checkpoint row (below)
+#: Final models only: a supplementary checkpoint row (below)
 #: is never a candidate, however it scores.
-STRONGEST_BASELINE_CANDIDATES = ("mappo", "magrpo", "ccpo")
+STRONGEST_BASELINE_CANDIDATES = ("mappo", "magrpo")
 
 #: A results tree may also carry a SUPPLEMENTARY method: not one of the
-#: preregistered names above but a particular CHECKPOINT of one of them, exported
+#: names above but a particular CHECKPOINT of one of them, exported
 #: under its own method name so that it travels through this same aggregation
 #: rather than through a special case (scripts/70_rebuild/export_tag_hf.py
-#: writes `magrpo_s250`, MAGRPO's step-250 save, exactly that way; preregistration
-#: revision 25, 2026-09-22).
+#: writes `magrpo_s250`, MAGRPO's step-250 save, exactly that way).
 #:
-#: The name is `<preregistered method>_s<step>` and nothing else, so a mistyped
+#: The name is `<method>_s<step>` and nothing else, so a mistyped
 #: method directory is still reported as one rather than quietly read as a row.
 #: What such a row gets and what it does not:
 #:   * it gets the accuracy cells its own manifest keys define, whose notes say
-#:     they deviate from the preregistration;
-#:   * it is in NO comparison. The strongest baseline, `c3_minus_best`,
-#:     `c3_minus_mappo` and the two decomposition gains range over the
-#:     preregistered methods only, because a test against a checkpoint chosen on
-#:     the monitoring evaluation is not the preregistered test;
+#:     that it is not a final model;
+#:   * it is in NO comparison. The strongest baseline, `c3_minus_best` and
+#:     `c3_minus_mappo` range over final models only, because the test of the
+#:     paper compares final models;
 #:   * it gets no compute key, because the tokens and the wall clock belong to
 #:     the training run it is a checkpoint OF and are already keyed there.
 SUPPLEMENTARY_METHOD_RE = re.compile(r"^(?P<base>[a-z0-9]+)_s(?P<step>[0-9]+)$")
 
-#: Bench segment of a key -> the suite of the evaluation record it reads.
-#: The left column is manifest_skeleton.py, the right column is final_eval.py.
-#: Preregistration revision 18 (2026-09-15) made the main table MATH500,
-#: Minerva-Math, AMC23 and AIME, the last being the 60 problems of 2024 and 2025
-#: merged, which is why `aime` reads the record's merged entry rather than a
-#: single year. GSM8K and CMATH stayed as appendix saturation controls.
+#: Bench segment of a key -> the suite of the evaluation record it reads
+#: (the suite names are the ones `scripts/70_rebuild/final_eval.py` writes).
+#: The long-generation table reports MATH500, Minerva-Math, AMC23 and AIME, the
+#: last being the 60 problems of 2024 and 2025 merged, which is why `aime` reads
+#: the record's merged entry rather than a single year. GSM8K and CMATH are
+#: saturation controls.
 BENCH_SUITES = {
     "math500": "MATH500",
     "minerva": "Minerva-Math",
@@ -261,18 +246,16 @@ AVG4_PARTS = ("math500", "minerva", "amc23", "aime")
 #: The four benchmarks Holm corrects across; `avg4` is tested outside the family.
 HOLM_FAMILY = AVG4_PARTS
 
-#: The note every key of an interim arm carries.
-INTERIM_NOTE = "replication: 5 evaluation runs of one model"
+#: The note every key of an interim arm carries. `n` says how many runs.
+INTERIM_NOTE = "replication: the evaluation runs of one trained model"
 
 #: The note every `avg4` key carries, because the weighting is a choice.
 AVG4_NOTE = ("unweighted mean of MATH500, Minerva-Math, AMC23 and AIME, "
              "taken inside each evaluation run")
 
-#: The note every cell of a supplementary checkpoint row carries. The manifest's
-#: own skeleton sentence says the same thing in the paper's words; this one says
-#: it in the summary, so a reader of summary.json alone can see which row is not
-#: the preregistered one.
-SUPPLEMENTARY_NOTE = ("supplementary row: %s at step %d, not the preregistered final model, "
+#: The note every cell of a supplementary checkpoint row carries, so a reader of
+#: summary.json alone can see which row is not a final model.
+SUPPLEMENTARY_NOTE = ("supplementary row: %s at step %d, not the final model, "
                       "and in no comparison")
 
 #: The two compute keys of a method, and which quantity of the `tokens` block
@@ -283,13 +266,9 @@ COMPUTE_TOKENS_NOTE = ("training stage only: prompt plus generated tokens summed
                        "training steps from train.log")
 
 #: Why a `Global step` line of the log is not a step of the account. The three
-#: reasons are counted apart because they mean different things, and the note
-#: used to give one sentence for all of them: `%d further step line(s) of the
-#: log are not in the total, because they carry no length or could not be read`.
-#: That sentence reported the MAGRPO arm's four repeated steps, which are what a
-#: resumed run writes and cost the account nothing, as four damaged lines.
-#: `read_train_log` counts the repeats
-#: and the unreadable lines apart, so the note can too.
+#: reasons are counted apart because they mean different things: a repeated step
+#: is what a resumed run writes and costs the account nothing, an unreadable line
+#: is damage, and a step without a length is a gap.
 COMPUTE_DUPLICATE_NOTE = ("%d further step line(s) repeat a step the log already carried, which is "
                           "what a run resumed from a checkpoint writes, and the account keeps the "
                           "last line of each")
@@ -317,18 +296,9 @@ COMPUTE_WALL_NOTE = ("ledger span summed over contiguous training segments; "
 #: full rollouts before the first optimizer step and prints `Critic warmup
 #: n/total` instead of a `Global step` line, so its tokens are in no status line
 #: and in no training total. The wall clock of the same arm leaves the stage out
-#: too, for the same reason on the ledger side, and each manifest entry already
-#: says so in its own skeleton note, so the sentence is not repeated there.
-COMPUTE_WARMUP_NOTE = "the 64 critic-warmup rollouts of MAPPO are not in its ledger"
-
-#: How the MAGRPO arm of this round was trained, on the MAGRPO key only. The
-#: container it started on was reclaimed at step 300, so the run was resumed from
-#: that checkpoint on a second one and its `train.log` is the two logs appended:
-#: steps 301 to 304 appear twice and the token account keeps the last of each.
-#: The sentence describes this one run,
-#: so it moves or goes when the arm is retrained in one piece.
-COMPUTE_RESUMED_NOTE = ("trained in two segments (steps 1 to 300 and 301 to 312) on two "
-                        "containers, resumed from the step-300 checkpoint")
+#: too, for the same reason on the ledger side.
+COMPUTE_WARMUP_NOTE = ("the critic warmup rollouts that run before the first training step are "
+                       "not in this total")
 
 #: The record schema this script knows how to read. A later version may mean the
 #: same field names differently, so it is refused rather than read hopefully.
@@ -341,25 +311,24 @@ RECORD_SCHEMA = "c3.final_eval.record/1"
 REQUIRED_RECORD_FIELDS = ("schema", "ok", "method", "suites")
 
 #: How far a record may sit from the median size of the records beside it before
-#: this script calls it damaged, as a fraction of that median. The five records
-#: of one training run are the same seven suites over the same problems, so they
-#: come out within a few hundred bytes of each other; on 2026-09-22 a transfer
-#: stopped and left one of MAPPO's at 351,232 bytes beside four of about
-#: 1,446,000, and it still ended in the middle of a string, so it did not parse.
-#: A half is far wider than the spread of healthy records and far narrower than
-#: a truncation worth catching, and the test is a ratio rather than a byte count
-#: so it does not need to know how big a record of a given arm should be.
+#: this script calls it damaged, as a fraction of that median. The records of
+#: one training run cover the same suites over the same problems, so they come
+#: out within a few hundred bytes of each other, and one that a stopped transfer
+#: cut short stands far below them. A half is far wider than the spread of
+#: healthy records and far narrower than a truncation worth catching, and the
+#: test is a ratio rather than a byte count so it does not need to know how big
+#: a record of a given arm should be.
 RECORD_SIZE_TOLERANCE = 0.5
 
 #: Below this many records beside each other the size test is not run: a median
 #: of one is that record itself, and a median of two is the midpoint of the pair,
 #: so neither can say which of them is the odd one out. A tree that is half
-#: written is the normal state while the platform is still evaluating.
+#: written is the normal state while the evaluation is still running.
 RECORD_SIZE_MIN_GROUP = 3
 
 #: What a permissive run says on every key of an arm whose records were not all
 #: readable. It rides on every key of that arm rather than on the cells of the
-#: one method, because a strongest baseline, a difference and a gain are all
+#: one method, because a strongest baseline and a difference are both
 #: computed from cells that may be short, and a sentence that has to be
 #: remembered for each derived key is a sentence that will be forgotten.
 BROKEN_SKIPPED_NOTE = ("%d evaluation record(s) of this arm were damaged and are in no number "
@@ -401,7 +370,7 @@ def supplementary_method(name: str) -> Optional[Dict[str, Any]]:
     """`{"base": ..., "checkpoint_step": ...}` for a checkpoint row, else None.
 
     A name is a supplementary checkpoint row only when it reads
-    `<preregistered method>_s<step>`; `magrpo_s250` is one and `not_a_method`,
+    `<method>_s<step>`; `magrpo_s250` is one and `not_a_method`,
     `magrpo_step250` and `magrpos250` are not.
     """
     match = SUPPLEMENTARY_METHOD_RE.match(str(name or ""))
@@ -494,8 +463,8 @@ def _read_record(path: str, builder: SummaryBuilder,
 
     A file that is there but cannot be used is damage, and every reason is
     appended to `damage` for the caller to refuse on. A directory with no record
-    at all is not damage: an unevaluated seed is the normal state of a tree the
-    platform is still filling, and that case never reaches here.
+    at all is not damage: an unevaluated seed is the normal state of a tree that
+    is still being filled, and that case never reaches here.
     """
     def refuse(reason: str) -> None:
         builder.note("ignored: %s %s" % (source_path(path), reason))
@@ -539,7 +508,7 @@ def scan_e2_records(results_root: str, builder: SummaryBuilder,
     layout does not define is skipped with one line on stderr and nothing more:
     an arm or method directory with an unknown name, a seed directory that does
     not end in a number, an evaluation seed with no record in it yet. A tree
-    that is half written is the normal state while the platform is still running.
+    that is half written is the normal state while the evaluation is running.
 
     A record file that is there but cannot be trusted is DAMAGE, and each one is
     appended to `broken` as {path, reason, arm, method, train_seed, eval_seed}:
@@ -703,7 +672,7 @@ def _sample_std(values: Sequence[float]) -> Optional[float]:
 
 
 def holm(p_values: Sequence[float]) -> List[float]:
-    """Holm-corrected p values, the step-down form `30_analysis/local/paired_n5_local.py` uses.
+    """Holm-corrected p values, in the step-down form.
 
     Sorted ascending, each multiplied by the number of tests still standing, and
     carried forward as a running maximum so the corrected values keep the order
@@ -721,7 +690,7 @@ def holm(p_values: Sequence[float]) -> List[float]:
 
 
 def paired_stats(left: Sequence[float], right: Sequence[float]) -> Dict[str, Any]:
-    """The paired reading of `paired_n5_local.py`: difference, 95 percent interval, p.
+    """The paired reading: difference, 95 percent interval, p.
 
     `left` and `right` are the per-unit values in the same order, which for a
     full tree means one value per training seed. The interval is the t interval
@@ -858,7 +827,7 @@ def collect_run_extras(results_root: str, runs: Sequence[EvalRun]) -> Dict[str, 
 def collect_missing_methods(results_root: str, runs: Sequence[EvalRun]) -> Dict[str, Any]:
     """Per arm found in the tree, the methods that produced no evaluation record.
 
-    A method is missing in one of two ways, and they are two states of the round
+    A method is missing in one of two ways, and they are two states of the tree
     rather than two errors: it has no directory under the arm at all, or it has
     a training run directory carrying the training artefacts and no readable
     `final_eval_record.json`, which is what an arm looks like between the end of
@@ -910,7 +879,7 @@ def collect_supplementary(results_root: str, runs: Sequence[EvalRun]) -> Dict[st
     """Per arm, the supplementary checkpoint rows the tree carries.
 
     A reported block and not a key, because what it says is that a row is NOT
-    the preregistered one, and that has to be visible to whoever reads the
+    a final model, and that has to be visible to whoever reads the
     summary without their having to re-derive the naming rule. Every entry
     carries `supplementary: true` and `in_comparisons: false`, so a consumer
     tests one field.
@@ -981,9 +950,9 @@ def collect_curves(results_root: str, runs: Sequence[EvalRun]) -> Dict[str, Any]
     """The monitoring evaluation points of each run, from `e2_curves`.
 
     The points are the ones the trainer wrote while it trained, four per run at
-    `--eval_every_ratio 0.25`. They feed curves only (preregistration revision
-    18 (d)), so no key is written from them; `bench_of_suite` is added so a plot
-    can carry the same benchmark labels as the tables.
+    `--eval_every_ratio 0.25`. They feed curves only, so no key is written from
+    them; `bench_of_suite` is added so a plot can carry the same benchmark labels
+    as the tables.
     """
     out: Dict[str, Any] = {}
     for arm, method, train_seed in _training_runs(runs):
@@ -1080,8 +1049,6 @@ def write_compute_keys(gate: "ManifestGate", tokens: Mapping[str, Any]) -> List[
                 tail += "; " + clause
             if method == "mappo":
                 tail += "; " + COMPUTE_WARMUP_NOTE
-            if method == "magrpo":
-                tail += "; " + COMPUTE_RESUMED_NOTE
             if gate.add(base + ".train_tokens_M", tokens_value, n=1,
                         source=[log.get("path")] if log.get("path") else [],
                         note=tail):
@@ -1138,7 +1105,7 @@ class ManifestGate:
     The manifest is the single source of truth for which keys exist, and the set
     differs by bench: the four main benchmarks carry a paired reading, while the
     two appendix controls carry a mean, a standard deviation and a plain
-    difference and nothing else (preregistration revision 18). Asking the
+    difference and nothing else. Asking the
     manifest is therefore better than a second table here that could disagree
     with it, and it keeps the expected absences off stderr, where the lines that
     matter are the ones about the result tree.
@@ -1179,11 +1146,11 @@ def _benches_present(table: Mapping[Tuple[str, str, str], Any], arm: str) -> Lis
 
 
 def _methods_present(table: Mapping[Tuple[str, str, str], Any], arm: str) -> List[str]:
-    """Methods the arm has numbers for: the preregistered ones in manifest order,
+    """Methods the arm has numbers for: the final models in manifest order,
     then any supplementary checkpoint rows, by name."""
     present = {method for (cell_arm, method, _bench) in table if cell_arm == arm}
-    preregistered = [method for method in METHODS if method in present]
-    return preregistered + sorted(method for method in present if method not in METHODS)
+    final_models = [method for method in METHODS if method in present]
+    return final_models + sorted(method for method in present if method not in METHODS)
 
 
 def _broken_suffix(broken: Sequence[Mapping[str, Any]], arm: str) -> str:
@@ -1257,7 +1224,7 @@ def build_e2_summary(results_root: str, manifest: Mapping[str, Any], *,
         extras["supplementary"] = supplementary
         for arm in sorted(supplementary):
             builder.note("%s: supplementary checkpoint row(s) %s: reported beside the "
-                         "preregistered methods and in no comparison; see extras.supplementary"
+                         "final models and in no comparison; see extras.supplementary"
                          % (arm, ", ".join(sorted(supplementary[arm]))))
     missing_methods = collect_missing_methods(results_root, runs)
     if missing_methods:
@@ -1309,15 +1276,14 @@ def _write_arm(gate: "ManifestGate", table, runs, arm: str, mode: str) -> None:
         _write_strongest(gate, arm, mode, series, best)
 
     _write_differences(gate, arm, mode, series, benches, best)
-    _write_gains(gate, arm, mode, series)
 
 
 def _strongest_baseline(series: Mapping[Tuple[str, str], Optional[Series]],
                         benches: Sequence[str]) -> Optional[str]:
     """The baseline with the highest MATH500 mean, or None when none ran.
 
-    The manifest names MAPPO, MAGRPO and CCPO as the candidates, so SFT and the
-    single-agent PPO reference are not eligible however they score.
+    The candidates are MAPPO and MAGRPO: the start model is not eligible
+    however it scores.
     """
     if "math500" not in benches:
         return None
@@ -1422,30 +1388,6 @@ def _pair_sources(series: Mapping[Tuple[str, str], Optional[Series]],
     return sources
 
 
-def _write_gains(gate: "ManifestGate", arm: str, mode: str,
-                 series: Mapping[Tuple[str, str], Optional[Series]]) -> None:
-    """The two decomposition keys of the two-agent Qwen3-4B arm."""
-    if arm != "a2_4b":
-        return
-    for key, left, right in (("arch_gain", "mappo", "ppo1a"), ("credit_gain", "c3", "mappo")):
-        pair = _pair(series.get(("math500", left)), series.get(("math500", right)), mode)
-        if pair is None:
-            continue
-        gate.add("E2.a2_4b.math500.%s" % key, pair["diff"], n=max(1, int(pair["n"])),
-                 source=_pair_sources_for(series, "math500", left, right),
-                 note=_note(mode, "%s minus %s on MATH500"
-                            % (METHOD_NAMES[left], METHOD_NAMES[right])))
-
-
-def _pair_sources_for(series, bench: str, left: str, right: str) -> List[str]:
-    sources: List[str] = []
-    for method in (left, right):
-        cell = series.get((bench, method))
-        if cell is not None:
-            sources.extend(cell.sources)
-    return sources
-
-
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1476,8 +1418,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               % len(exc.broken), file=sys.stderr)
         for item in exc.broken:
             print("  %s: %s" % (item["path"], item["reason"]), file=sys.stderr)
-        print("  %s was NOT updated. If a summary is already there it is from an earlier run, "
-              "and feeding it to manifest_writer would write numbers this tree no longer holds."
+        print("  %s was NOT updated. If a summary is already there it is from an earlier run "
+              "and may hold numbers this tree no longer supports."
               % args.out, file=sys.stderr)
         print("  Repair the file(s) and run again, or pass --allow-broken-records to report the "
               "records that are readable, with the damage named on every key of that arm.",

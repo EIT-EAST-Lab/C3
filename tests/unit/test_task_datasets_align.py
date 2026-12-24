@@ -1,6 +1,6 @@
 """Schema alignment before concatenating evaluation suites or training sources.
 
-The start-accuracy probe of 2026-09-15 declared eight suites and the trainer evaluated one:
+A start-accuracy probe once declared eight suites and the trainer evaluated one:
 HF `concatenate_datasets` refused the mix (MATH500 carries an integer `level`, OlympiadBench a
 string `level`, Minerva has no `level` at all) and the trainer fell back to the first suite
 without a word. The aligner keeps every column, fills what a source lacks, casts a column whose

@@ -1,12 +1,8 @@
-"""The sandbox resource limits land on the worker child and on nothing else.
+"""The code executor: whose process its resource limits land on, and what it reads and returns.
 
 `_apply_rlimits` sets a CPU budget and a 4 GB address space with `setrlimit`, which
-applies to whatever process calls it. That is right for the child that runs one
-untrusted sample and wrong for every other caller. On 2026-09-19 a test reached
-`_exec_all` directly, the limits landed on the pytest process, and the Linux CI run
-ended with an INTERNALERROR inside pathlib instead of with a failing test: on Windows
-`import resource` fails and the same call is a silent no-op, so the same commit looked
-clean there. These tests pin both halves of the guard that followed.
+applies to whatever process calls it. That is right for the child that runs one sample
+and wrong for every other caller, a test that reaches `_exec_all` directly included.
 """
 
 from __future__ import annotations
@@ -102,3 +98,24 @@ def test_the_evaluation_path_still_asks_for_the_limits(monkeypatch: pytest.Monke
 
     assert seen == [(120, None, None)]
     assert result["total"] == 0
+
+
+def test_a_failure_with_a_long_message_does_not_become_a_timeout() -> None:
+    """The child's result has to fit the pipe: the parent reads it after the child ends."""
+    score, info = code_executor.run_mbpp_tests(
+        candidate_code="def f(x):\n    return x\n\n\ndef boom():\n    raise ValueError('x' * 200000)\n",
+        ref_code=None,
+        sample_meta={"test_list": ["assert f(1) == 1", "boom()", "assert f(1) == 2"]},
+        timeout=5,
+    )
+    assert info["timed_out"] is False
+    assert (info["passed"], info["total"]) == (1, 3)
+    assert score == pytest.approx(1 / 3)
+    assert all(len(text) < 1000 for text in info["fail_examples"])
+
+
+@pytest.mark.parametrize("fence", ["```python\n", "```python3\n", "```py\n", "```\n", "```Python\n"])
+def test_the_program_is_read_out_of_its_code_block(fence: str) -> None:
+    assert code_executor._extract_code(f"Here it is:\n{fence}def f():\n    return 1\n```\nDone.") == (
+        "def f():\n    return 1"
+    )

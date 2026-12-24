@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Measure the start accuracy of a frozen policy on the candidate benchmarks.
+"""Measure the start accuracy of a base model on the candidate benchmarks.
 
 A benchmark is only worth running if the policy we start from can neither solve
 nearly all of it nor almost none of it. This script measures exactly that, on
-one frozen model, with no training and no new evaluator: it drives the existing
-evaluation path, `scripts/50_eval/paper_main_results.sh one` in its direct mode,
+one model, with no training and no new evaluator: it drives the existing
+evaluation path, `scripts/50_eval/paper_main_results.sh one`,
 which runs `openrlhf.cli.train_ppo_ray --eval_only` with the learning rates at
 zero, and then reads the artifacts that run leaves behind.
 
@@ -70,7 +70,7 @@ DEFAULT_OUT_SUBDIR = "eval_probe"
 DEFAULT_CKPT_ROOT = "ckpt"
 
 # SFT maps to marl_algorithm=none in the evaluation script, which is what a
-# frozen policy with no credit assignment means there.
+# model with no credit assignment means there.
 DEFAULT_METHOD = "SFT"
 
 DEFAULT_SAMPLE_N = 4
@@ -127,9 +127,9 @@ def posix_join(*parts: str) -> str:
     Join path parts with forward slashes, keeping the first part as it came.
 
     The leading slash of an absolute posix root has to survive, which is why
-    this is not a plain join on stripped parts: the platform runs on Linux, and
-    an artifact root of `/data/ckpt` that came back as `data/ckpt` would send
-    every path in the summary somewhere relative to the working directory.
+    this is not a plain join on stripped parts: an artifact root of `/data/ckpt`
+    that came back as `data/ckpt` would send every path in the summary somewhere
+    relative to the working directory.
     """
     cleaned = [str(p) for p in parts if str(p) != ""]
     if not cleaned:
@@ -146,10 +146,10 @@ def is_rooted(value: str) -> bool:
     """
     Whether a path already has a root.
 
-    The evaluation script decides this with a leading slash, and the platform is
-    Linux, so that is the rule that matters. `Path.is_absolute()` would answer it
-    with the rules of whichever machine is running, which says no to `/data/ckpt`
-    on Windows; the Windows drive form is accepted as well so a local dry run
+    The evaluation script decides this with a leading slash and runs on Linux, so
+    that is the rule that matters. `Path.is_absolute()` would answer it with the
+    rules of whichever machine is running, which says no to `/data/ckpt` on
+    Windows; the Windows drive form is accepted as well so a dry run on Windows
     prints paths a person can read.
     """
     text = str(value)
@@ -643,10 +643,10 @@ def run_one(run: ProbeRun, *, timeout_s: float) -> Optional[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python scripts/70_rebuild/eval_probe.py",
-        description="Measure start accuracy of a frozen policy on the candidate benchmarks.",
+        description="Measure start accuracy of a base model on the candidate benchmarks.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--policy", required=True, help="Model directory or hub id of the frozen policy.")
+    parser.add_argument("--policy", required=True, help="Model directory or hub id of the policy to measure.")
     parser.add_argument("--task", default=DEFAULT_TASK, help="Task file that lists the evaluation suites.")
     parser.add_argument("--method", default=DEFAULT_METHOD, help="Method label; SFT means no credit algorithm.")
     parser.add_argument("--run_id", default=DEFAULT_RUN_ID, help="Run id the evaluation artifacts are filed under.")

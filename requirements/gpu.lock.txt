@@ -64,15 +64,8 @@
 #   import needs was missing from the 0.1.0 release, swallowed by an unanchored
 #   ignore pattern, and is shipped again since 0.2.0.
 #
-#   GPU EXECUTION IS NOT YET VALIDATED. The following need a real NVIDIA GPU and
-#   are unverified against this version set:
-#     - vLLM engine sleep and wake, and the weight synchronization path in
-#       openrlhf/trainer/ray/vllm_engine.py;
-#     - a DeepSpeed ZeRO-2 training step;
-#     - the FlashAttention path (attn_implementation="flash_attention_2");
-#     - end to end numerical agreement with the published results.
-#   Treat this file as a starting point for a GPU bring-up, not as a validated
-#   training environment.
+#   This lock has been checked on a CPU machine only; no training run has used it.
+#   The paper's runs used requirements/gpu-paper.lock.txt.
 #
 # What is deliberately absent
 #   flash-attn and ring-flash-attn, the two members of the `flash` extra:
@@ -84,11 +77,10 @@
 #     Both are optional for importing: since 0.2.0 the two flash-attn imports in
 #     openrlhf/models/ring_attn_utils.py are guarded and the ring-flash-attn
 #     imports there and in openrlhf/utils/deepspeed/deepspeed.py are lazy, so
-#     openrlhf.models, the training CLI, the evaluation sweep and
-#     `smoke.sh --tier gpu` all import without either. A training run as scripted
+#     openrlhf.models, the training CLI and `smoke.sh --tier gpu` all import
+#     without either. A training run as scripted
 #     still needs flash-attn, because the CLI's --attn_implementation defaults to
-#     flash_attention_2 and scripts/40_train/paper_train.sh does not override it;
-#     the analysis subcommand that loads a critic checkpoint requests it too.
+#     flash_attention_2 and scripts/40_train/paper_train.sh does not override it.
 #     Ring attention (the sequence-packing path across ranks) needs both, and
 #     raises a RuntimeError naming the install command at the point of use.
 #     Install them on the GPU machine with

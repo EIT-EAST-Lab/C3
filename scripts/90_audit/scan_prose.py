@@ -59,6 +59,7 @@ ROOT_ONLY_EXCLUDE_DIRS = {
     "wandb",
     "models",
     "artifacts",
+    "results",
 }
 
 DEFAULT_ALLOWLIST = "scripts/90_audit/cjk_allowlist.txt"

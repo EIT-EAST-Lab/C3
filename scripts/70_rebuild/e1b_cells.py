@@ -4,7 +4,7 @@
 
 E1b measures how the noise of a credit vector scales with the branching factor
 n and the continuations per alternative c, at one decision point. In the paper
-(arXiv:2603.06859v3) it is the upper block of Table 3: the measured noise over
+(arXiv:2603.06859) it is the upper block of Table 3: the measured noise over
 the noise the law predicts, on a 3 x 3 grid of n and c.
 
 A grid point is measured twice on the same alternatives. Seed A draws n
@@ -35,11 +35,11 @@ Examples:
 
     # Run one grid point, seed A then seed B.
     python scripts/70_rebuild/e1b_cells.py --model_root /models \\
-        --results_root /abs/path/20_data/results --only 4/4
+        --results_root /abs/path/results --only 4/4
 
     # Aggregate the grid.
-    python -m c3.analysis.rebuild.aggregate_e1b --results /abs/path/20_data/results/E1b \\
-        --manifest results/manifest.json --out /abs/path/20_data/results/E1b/summary.json
+    python -m c3.analysis.rebuild.aggregate_e1b --results /abs/path/results/E1b \\
+        --manifest configs/results_keys_v3.json --out /abs/path/results/E1b/summary.json
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ DEFAULT_WORKFLOW = "a2"
 DEFAULT_MODELS = "4b=Qwen3-4B-Instruct-2507"
 DEFAULT_NS = "2,4,8"
 DEFAULT_CS = "2,4,8"
-DEFAULT_RESULTS_ROOT = "20_data/results"
+DEFAULT_RESULTS_ROOT = "results"
 DEFAULT_TREE = "E1b"
 DEFAULT_ANALYSIS_YAML = "configs/analysis.yaml"
 DEFAULT_SPLIT = "MATHPOOL"

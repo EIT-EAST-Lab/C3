@@ -29,17 +29,14 @@ usage() {
 Usage:
   bash scripts/10_data/prepare_all.sh \
     [--data_dir <dir>] [--out_dir <dir>] [--overwrite 0|1] [--strict 0|1] [--update_manifest_sha256 0|1] \
-    [--prepare_humaneval 0|1] [--prepare_apps 0|1] [--prepare_mbpp 0|1] [--prepare_mbpp_plus 0|1]
+    [--prepare_mbpp 0|1] [--prepare_mbpp_plus 0|1]
 
 Defaults:
-  --prepare_humaneval 0
-  --prepare_apps      0
   --prepare_mbpp      1
   --prepare_mbpp_plus 1
 
 Notes:
   - The math datasets are always prepared as pinned by configs/data_manifest.yaml.
-  - The code datasets default to MBPP and MBPP+ only (HumanEval and APPS are not downloaded).
   - Downloads go to the official sources. Export HF_ENDPOINT or GITHUB_MIRROR_PREFIX
     to route them through a mirror; see docs/31_network_mirrors.md.
   - With --strict 1 the run ends in scripts/10_data/check_overlap.py, which fails
@@ -53,8 +50,6 @@ OVERWRITE=0
 STRICT=0
 UPDATE_MANIFEST_SHA256=0
 
-PREPARE_HUMANEVAL=0
-PREPARE_APPS=0
 PREPARE_MBPP=1
 PREPARE_MBPP_PLUS=1
 
@@ -66,8 +61,6 @@ while [[ $# -gt 0 ]]; do
     --strict) STRICT="$2"; shift 2 ;;
     --update_manifest_sha256) UPDATE_MANIFEST_SHA256="$2"; shift 2 ;;
 
-    --prepare_humaneval) PREPARE_HUMANEVAL="$2"; shift 2 ;;
-    --prepare_apps) PREPARE_APPS="$2"; shift 2 ;;
     --prepare_mbpp) PREPARE_MBPP="$2"; shift 2 ;;
     --prepare_mbpp_plus) PREPARE_MBPP_PLUS="$2"; shift 2 ;;
 
@@ -78,7 +71,7 @@ done
 
 for v in \
   "$OVERWRITE" "$STRICT" "$UPDATE_MANIFEST_SHA256" \
-  "$PREPARE_HUMANEVAL" "$PREPARE_APPS" "$PREPARE_MBPP" "$PREPARE_MBPP_PLUS"; do
+  "$PREPARE_MBPP" "$PREPARE_MBPP_PLUS"; do
   if [[ "$v" != "0" && "$v" != "1" ]]; then
     echo "[FAIL] Flags must be 0 or 1." >&2
     exit 1
@@ -181,8 +174,6 @@ seed_evalplus_mbpp_plus_cache
 echo "[INFO] Preparing code datasets..."
 run_with_hf_fallback scripts/10_data/prepare_code.py \
   "${ARGS_COMMON[@]}" \
-  --prepare_humaneval "$PREPARE_HUMANEVAL" \
-  --prepare_apps "$PREPARE_APPS" \
   --prepare_mbpp "$PREPARE_MBPP" \
   --prepare_mbpp_plus "$PREPARE_MBPP_PLUS"
 

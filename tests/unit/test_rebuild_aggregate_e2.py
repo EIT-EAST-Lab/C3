@@ -2,9 +2,8 @@
 """The E2 aggregation and the two replication units it has to tell apart.
 
 Every fixture is synthetic and hand computable; nothing here reads real data.
-The interim tree is the one the platform is writing now (one training seed
-evaluated five times, preregistration revision 20) and the full tree is the one
-that replaces it (five training seeds, each evaluated five times). The two are
+The interim tree is one training seed evaluated five times and the full tree is
+five training seeds, each evaluated five times. The two are
 different measurements wearing the same shape, so what is pinned here is mostly
 that the second is not silently reported as the first.
 
@@ -34,18 +33,18 @@ from c3.analysis.rebuild import aggregate_e2 as a2
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# The keys of the two-agent Qwen3-4B arm, spelled as manifest_skeleton.py spells
-# them. Only the keys the fixtures can reach are listed; anything else the
-# aggregation tries would be refused, which is itself one of the tests.
-# The main table of preregistration revision 18 and the two appendix controls.
+# The keys of the two-agent Qwen3-4B arm. Only the keys the fixtures can reach
+# are listed; anything else the aggregation tries would be refused, which is
+# itself one of the tests.
+# The four main benchmarks with their average, and the two appendix controls.
 # The appendix pair carries a mean, a standard deviation and a plain difference
 # and no test at all, which is one of the things this file pins.
 BENCHES = ("math500", "minerva", "amc23", "aime", "avg4")
 APPX_BENCHES = ("gsm8k", "cmath")
-METHODS = ("ppo1a", "mappo", "magrpo", "c3")
+METHODS = ("sft", "mappo", "magrpo", "c3")
 
 UNITS = {"mean": "%", "std": "%", "diff": "pp", "ci_lo": "pp", "ci_hi": "pp",
-         "p": "p", "p_holm": "p", "name": "name", "arch_gain": "pp", "credit_gain": "pp"}
+         "p": "p", "p_holm": "p", "name": "name"}
 
 
 def manifest_keys(arm="a2_4b"):
@@ -73,8 +72,6 @@ def manifest_keys(arm="a2_4b"):
     add("E2.%s.strongest_baseline.name" % arm, "name")
     add("E2.%s.math500.best.mean" % arm, "%")
     add("E2.%s.math500.best.std" % arm, "%")
-    add("E2.a2_4b.math500.arch_gain", "pp")
-    add("E2.a2_4b.math500.credit_gain", "pp")
     # The verdict of the arm: a manifest key, and one no script may fill.
     keys["E2.%s.math500.paired" % arm] = {
         "value": None, "fmt": "{}", "unit": "verdict", "verdict": None,
@@ -123,7 +120,7 @@ def write_run(root, arm, method, train_seed, eval_seed, accuracies, **kwargs):
 
 
 def suite_values(math500, minerva=0.30, amc23=0.50, aime=0.10, gsm8k=0.92, cmath=0.90):
-    """The six suites of one record, the four of the main table first."""
+    """The six suites of one record, the four of Table 7 first."""
     return {"MATH500": math500, "Minerva-Math": minerva, "AMC23": amc23, "AIME": aime,
             "GSM8K-test": gsm8k, "CMATH-test": cmath}
 
@@ -213,7 +210,7 @@ def test_interim_reports_the_evaluation_runs_and_refuses_to_pair_them(tmp_path, 
     # nothing here even tries, so the guard is exercised directly.
     assert "E2.a2_4b.math500.paired" not in keys
     assert not builder.add("E2.a2_4b.math500.paired", 1.0, n=1, source=[])
-    assert "E2.a2_4b.math500.paired: verdict key" in capsys.readouterr().err
+    assert "E2.a2_4b.math500.paired: a verdict key" in capsys.readouterr().err
 
     # Sources are the record files that were averaged, repository relative.
     sources = keys["E2.a2_4b.math500.c3.mean"]["source"]
@@ -391,19 +388,18 @@ def test_a_seed_the_other_arm_does_not_have_is_left_out_of_the_pairing(tmp_path)
     assert keys["E2.a2_4b.math500.c3_minus_best.diff"]["value"] == pytest.approx(2.8)
 
 
-def test_the_two_decomposition_gains_of_the_two_agent_arm(tmp_path):
+def test_the_start_model_is_never_the_strongest_baseline(tmp_path):
     root = os.path.join(str(tmp_path), "E2")
     for eval_seed in range(2):
-        write_run(root, "a2_4b", "ppo1a", 0, eval_seed, suite_values(0.60))
+        write_run(root, "a2_4b", "sft", 0, eval_seed, suite_values(0.80))
         write_run(root, "a2_4b", "mappo", 0, eval_seed, suite_values(0.70))
         write_run(root, "a2_4b", "c3", 0, eval_seed, suite_values(0.75))
     manifest = json.load(open(write_manifest(tmp_path), encoding="utf-8"))
 
     keys = a2.build_e2_summary(root, manifest).payload()["keys"]
-    assert keys["E2.a2_4b.math500.arch_gain"]["value"] == pytest.approx(10.0)
-    assert keys["E2.a2_4b.math500.credit_gain"]["value"] == pytest.approx(5.0)
-    # MAPPO is a candidate for strongest baseline; the single-agent reference is not.
+    assert keys["E2.a2_4b.math500.sft.mean"]["value"] == pytest.approx(80.0)
     assert keys["E2.a2_4b.strongest_baseline.name"]["value"] == "MAPPO"
+    assert keys["E2.a2_4b.math500.c3_minus_best.diff"]["value"] == pytest.approx(5.0)
 
 
 # -----------------------------------------------------------------------------
@@ -412,7 +408,7 @@ def test_the_two_decomposition_gains_of_the_two_agent_arm(tmp_path):
 
 
 def test_what_the_layout_does_not_define_is_skipped_rather_than_fatal(tmp_path, capsys):
-    """A half written tree is the normal state while the platform evaluates.
+    """A half written tree is the normal state while the evaluation runs.
 
     What is absent is skipped. What is present and damaged is a different thing
     and refuses the whole run; that is the test below this one.
@@ -442,7 +438,7 @@ def test_what_the_layout_does_not_define_is_skipped_rather_than_fatal(tmp_path, 
 
 
 def test_a_record_that_is_there_and_damaged_refuses_the_whole_run(tmp_path, capsys):
-    """The 2026-09-22 failure: one bad file, four good ones, and a mean of four."""
+    """One bad file, four good ones, and a mean of four."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     damaged = os.path.join(root, "a2_4b", "c3", "train_s0", "eval_s8")
@@ -470,8 +466,8 @@ def test_a_record_that_is_there_and_damaged_refuses_the_whole_run(tmp_path, caps
     assert "median" in err and "has schema" in err
 
 
-# The five MAPPO records of 2026-09-22, in bytes, as they sat on disk: four
-# whole ones and the one a stopped transfer left at a quarter of its size. They
+# The sizes in bytes of the five records of one training run: four whole ones
+# and one that a stopped transfer left at a quarter of its size. They
 # are the fixture rather than round numbers because the rule has to catch THIS,
 # and because the healthy four are within 78 bytes of each other, which is the
 # spread the tolerance has to sit far above.
@@ -485,8 +481,8 @@ def write_run_of_size(root, arm, method, train_seed, eval_seed, accuracies, size
 
     A padded record is still a valid record of the right shape, which is what
     the whole ones have to be. Cutting a padded one is what a stopped transfer
-    leaves: the 2026-09-22 file was a quarter of its siblings and ended in the
-    middle of a string, so it did not parse either.
+    leaves: a file a quarter the size of its siblings that ends in the middle of
+    a string, so it does not parse either.
     """
     where = os.path.join(root, arm, method, "train_s%d" % train_seed, "eval_s%d" % eval_seed)
     os.makedirs(where, exist_ok=True)
@@ -530,7 +526,7 @@ def test_the_size_test_flags_the_record_the_stopped_transfer_left():
 
 
 def test_a_truncated_record_of_the_real_size_refuses_the_run(tmp_path, capsys):
-    """End to end on the shape of 2026-09-22: five records, one cut short."""
+    """End to end on that shape: five records, one cut short."""
     root = os.path.join(str(tmp_path), "E2")
     values = [0.80, 0.81, 0.82, 0.83, 0.84]
     for eval_seed in range(5):
@@ -655,7 +651,7 @@ def test_the_command_line_refuses_and_writes_no_summary(tmp_path, capsys):
 
 
 def test_a_refused_run_does_not_touch_a_summary_that_is_already_there(tmp_path):
-    """The 2026-09-22 trap: a stale summary must not be mistaken for a fresh one."""
+    """A stale summary must not be mistaken for a fresh one."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     out = os.path.join(str(tmp_path), "summary.json")
@@ -673,7 +669,7 @@ def test_a_refused_run_does_not_touch_a_summary_that_is_already_there(tmp_path):
 
 
 def test_a_method_that_trained_but_was_not_evaluated_is_named_and_fills_nothing(tmp_path, capsys):
-    """The state of the round the evening MAPPO finished training and had no cells yet."""
+    """The state of a method between the end of its training and its evaluation."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     trained = os.path.join(root, "a2_4b", "mappo", "train_s0")
@@ -695,8 +691,8 @@ def test_a_method_that_trained_but_was_not_evaluated_is_named_and_fills_nothing(
         "run_config.json", "budget_ledger.jsonl", "train.log"]
     assert block["mappo"]["train_dirs"][0]["n_eval_dirs"] == 0
     # A method with no directory at all is the other state, and is named too.
-    assert block["ccpo"]["why"] == "no directory under the arm"
-    assert block["ccpo"]["train_dirs"] == []
+    assert block["sft"]["why"] == "no directory under the arm"
+    assert block["sft"]["train_dirs"] == []
     # The two that did produce records are not in the block.
     assert "c3" not in block and "magrpo" not in block
 
@@ -717,7 +713,7 @@ def test_an_arm_with_every_method_evaluated_carries_no_missing_block(tmp_path):
 
 
 def test_an_arm_directory_that_does_not_exist_is_not_an_error(tmp_path):
-    """The arms of this round are two of five; the rest simply have no keys."""
+    """The arms the tree does not carry simply have no keys."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     manifest = json.load(open(write_manifest(tmp_path), encoding="utf-8"))
@@ -808,7 +804,7 @@ def test_the_token_account_of_every_run_is_carried_whole(tmp_path):
     # anywhere: the two keys that do get filled have their own tests below.
     assert not [key for key in doc["keys"] if ".compute." in key]
 
-    # A run whose log the platform has not copied yet says so instead of reporting zero.
+    # A run whose log is not in the tree yet says so instead of reporting zero.
     empty = doc["tokens"]["a2_4b/magrpo/train_s0"]
     assert empty["totals"]["total_tokens"] is None
     assert "every per-step length" in {gap["quantity"] for gap in empty["not_recorded"]}
@@ -855,7 +851,7 @@ def test_the_monitoring_curve_is_carried_with_the_bench_names_of_the_tables(tmp_
     assert curve["points"][0]["suites"]["MATH500"]["accuracy_pct"] == 40.0
     # One year of AIME is not the merged benchmark of the manifest, so it is not labelled one.
     assert curve["bench_of_suite"] == {"MATH500": "math500"}
-    # The curve feeds no key: preregistration revision 18 (d) keeps it out of the numbers.
+    # The curve feeds no key: it stays out of the reported numbers.
     assert not [key for key in doc["keys"] if "curve" in key]
 
     missing = doc["curve"]["a2_4b/magrpo/train_s0"]
@@ -946,22 +942,21 @@ def test_only_the_mappo_token_key_says_the_critic_warmup_is_outside_the_account(
                 == a2.COMPUTE_WALL_NOTE % (0, 0.0))
 
 
-def test_only_the_magrpo_token_key_says_the_run_was_stopped_and_resumed(tmp_path):
-    """That arm trained on two containers; the sentence rides on its key alone."""
+def test_a_token_note_says_only_what_the_files_of_the_run_say(tmp_path):
+    """Two methods with the same log get the same note: nothing about how one
+    particular run was trained is written into the script."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     write_token_and_curve_files(os.path.join(root, "a2_4b", "magrpo", "train_s0"))
     write_token_and_curve_files(os.path.join(root, "a2_4b", "c3", "train_s0"))
 
     keys = a2.build_e2_summary(root, manifest_with_compute()).payload()["keys"]
-    assert keys["E2.a2_4b.compute.magrpo.train_tokens_M"]["note"].endswith(
-        "; " + a2.COMPUTE_RESUMED_NOTE)
-    assert a2.COMPUTE_RESUMED_NOTE not in keys["E2.a2_4b.compute.c3.train_tokens_M"]["note"]
-    assert a2.COMPUTE_WARMUP_NOTE not in keys["E2.a2_4b.compute.magrpo.train_tokens_M"]["note"]
+    assert (keys["E2.a2_4b.compute.magrpo.train_tokens_M"]["note"]
+            == keys["E2.a2_4b.compute.c3.train_tokens_M"]["note"])
 
 
 def test_the_wall_clock_of_a_resumed_run_drops_the_hole_and_the_note_counts_it(tmp_path):
-    """The ruling of 2026-09-22: the stop between two containers is not training."""
+    """The stop between the two segments is not training."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     train_dir = os.path.join(root, "a2_4b", "magrpo", "train_s0")
@@ -1003,8 +998,8 @@ def test_a_log_whose_steps_are_not_all_readable_says_so_in_the_note(tmp_path):
 
 
 def test_a_resumed_log_says_its_repeated_steps_are_repeats_and_not_damage(tmp_path):
-    """The MAGRPO arm of this round: the second container's log is appended to
-    the first one's, so the steps it restarts from appear twice."""
+    """The log of the resumed part is appended to the first one's, so the steps it
+    restarts from appear twice."""
     root = os.path.join(str(tmp_path), "E2")
     interim_tree(root)
     train_dir = os.path.join(root, "a2_4b", "c3", "train_s0")
@@ -1103,10 +1098,10 @@ def test_it_runs_as_a_module(tmp_path):
 # a supplementary checkpoint row
 #
 # `magrpo_s250` is MAGRPO's step-250 save, exported under its own method name so
-# that it goes through this same aggregation (preregistration revision 25,
-# 2026-09-22). What these tests hold down is the line between "reported" and
-# "compared": the row gets its own accuracy cells and enters no test, and the
-# preregistered numbers beside it come out exactly as they would without it.
+# that it goes through this same aggregation. What these tests hold down is the
+# line between "reported" and "compared": the row gets its own accuracy cells and
+# enters no test, and the numbers of the final models beside it come out exactly as
+# they would without it.
 # -----------------------------------------------------------------------------
 
 SUPP = "magrpo_s250"
@@ -1147,7 +1142,7 @@ def supplementary_tree(root, *, run_config=True):
         with open(where, "w", encoding="utf-8") as fh:
             json.dump({"method": "MAGRPO", "alg": SUPP, "checkpoint_tag": "global_step250",
                        "checkpoint_step": 250, "derived_from": "E2/a2_4b/magrpo/train_s0",
-                       "note": "supplementary row; deviates from the preregistration"}, fh)
+                       "note": "supplementary row; not a final model"}, fh)
     return c3, magrpo, supp
 
 
@@ -1162,7 +1157,7 @@ def test_a_supplementary_row_gets_its_own_cells(tmp_path):
     assert keys["E2.a2_4b.math500.%s.std" % SUPP]["value"] == pytest.approx(math.sqrt(2.5))
     assert keys["E2.a2_4b.math500.%s.mean" % SUPP]["n"] == 5
     assert supp[0] == 0.86
-    # Every bench the preregistered methods have, the supplementary row has too.
+    # Every bench the final models have, the supplementary row has too.
     for bench in BENCHES + APPX_BENCHES:
         assert "E2.a2_4b.%s.%s.mean" % (bench, SUPP) in keys, bench
 
@@ -1174,18 +1169,17 @@ def test_the_cells_of_a_supplementary_row_say_what_they_are(tmp_path):
 
     note = keys["E2.a2_4b.math500.%s.mean" % SUPP]["note"]
     assert "supplementary row: MAGRPO at step 250" in note
-    assert "not the preregistered final model" in note
+    assert "not the final model" in note
     assert "in no comparison" in note
-    # And the preregistered rows do not pick the sentence up.
+    # And the rows of the final models do not pick the sentence up.
     assert "supplementary" not in keys["E2.a2_4b.math500.magrpo.mean"]["note"]
     assert "supplementary" not in keys["E2.a2_4b.math500.c3.mean"]["note"]
 
 
 def test_a_supplementary_row_enters_no_comparison(tmp_path):
     """It scores highest of the three here, and the strongest baseline is still
-    MAGRPO: a checkpoint chosen on the monitoring evaluation is not a
-    preregistered baseline, and the preregistered test must not move because one
-    was exported."""
+    MAGRPO: a checkpoint is not a final model, and the test must not move because
+    one was exported."""
     root = os.path.join(str(tmp_path), "E2")
     supplementary_tree(root)
     manifest = supplementary_manifest(tmp_path)
@@ -1199,7 +1193,7 @@ def test_a_supplementary_row_enters_no_comparison(tmp_path):
     # The difference is C3 minus MAGRPO, unchanged: 82 - 72.
     assert keys["E2.a2_4b.math500.c3_minus_best.diff"]["value"] == pytest.approx(10.0)
 
-    # And the same tree without the row gives the same preregistered numbers.
+    # And the same tree without the row gives the same numbers for the final models.
     plain = os.path.join(str(tmp_path), "E2plain")
     interim_tree(plain)
     plain_keys = a2.build_e2_summary(plain, manifest).payload()["keys"]
@@ -1247,14 +1241,14 @@ def test_a_supplementary_row_without_a_run_config_is_still_reported(tmp_path):
 
 
 def test_a_supplementary_row_is_not_a_method_that_is_missing(tmp_path):
-    """`methods_without_records` is the preregistered vocabulary, so the presence
+    """`methods_without_records` covers the final models only, so the presence
     or absence of a checkpoint row never appears there."""
     root = os.path.join(str(tmp_path), "E2")
     supplementary_tree(root)
     doc = a2.build_e2_summary(root, supplementary_manifest(tmp_path)).payload()
     block = doc["extras"]["methods_without_records"]["a2_4b"]
     assert SUPP not in block
-    assert "mappo" in block and "ccpo" in block
+    assert "mappo" in block and "sft" in block
 
 
 def test_a_supplementary_row_fills_no_compute_key(tmp_path):
@@ -1271,7 +1265,7 @@ def test_a_supplementary_row_fills_no_compute_key(tmp_path):
 
 def test_a_supplementary_row_does_not_turn_the_arm_into_a_multi_seed_one(tmp_path):
     """Its directory is `train_s0`, the same training seed the arm already has,
-    so the replication unit of the round is unchanged."""
+    so the replication unit of the arm is unchanged."""
     root = os.path.join(str(tmp_path), "E2")
     supplementary_tree(root)
     doc = a2.build_e2_summary(root, supplementary_manifest(tmp_path)).payload()
@@ -1279,12 +1273,9 @@ def test_a_supplementary_row_does_not_turn_the_arm_into_a_multi_seed_one(tmp_pat
     assert doc["replication"]["by_arm"] == {"a2_4b": "interim"}
 
 
-def test_the_summary_carries_the_fourteen_keys_a_manifest_writer_can_load(tmp_path):
-    """The handover point of the chain: what `--from-summary` reads is the `keys`
-    object of this summary, and a record it can load is one with a value, an n
-    and at least one source. The other side of the handover (the writer, the
-    printing formats of the real manifest) is pinned in the project tree, where
-    that writer lives: 30_analysis/rebuild/test_manifest_writer.py."""
+def test_the_summary_carries_the_fourteen_keys_of_the_supplementary_row(tmp_path):
+    """Every key a reader of the summary loads has a value, an n and at least one
+    source."""
     root = os.path.join(str(tmp_path), "E2")
     supplementary_tree(root)
     manifest_path = os.path.join(str(tmp_path), "manifest_supp_on_disk.json")

@@ -6,15 +6,13 @@ A decision-value critic Qhat(H_u, A_u) (mmBERT-base with a regression head) is
 trained on the rollout data C3 already has. The critic and C3's own low-budget
 measurement are then scored on held-out decision points against ONE
 independent reference: sixteen fresh replays of every held-out alternative.
-In the paper (arXiv:2603.06859v3) this is the critic comparison of Section 4
-and Appendix B.7. The primary criterion fixed before the run: best critic
-< 0.5 and C3 >= 0.8.
+In the paper this is the critic comparison of Section 4 and Appendix B.7.
 
-The paper's run, in order (paths are examples; `20_data/results` is the results
+The paper's run, in order (paths are examples; `results` is the results
 root, the evaluation cell is the E1 sweep cell of the 2-agent workflow at n = 4):
 
-    E1=20_data/results/E1/a2/4b/sweep_n4/buckets.jsonl
-    H=20_data/results/E4/heldout_a2_4b_sweep_n4
+    E1=results/E1/a2/4b/sweep_n4/buckets.jsonl
+    H=results/E4/heldout_a2_4b_sweep_n4
     python scripts/70_rebuild/e4_critic.py split --eval-buckets $E1 --out $H/split.json
     python scripts/70_rebuild/e4_critic.py prepare-reference --split $H/split.json --out-dir $H/prep
     python scripts/70_rebuild/e4_reference_cells.py --prep $H/prep --model_root /models  # GPU
@@ -26,13 +24,16 @@ root, the evaluation cell is the E1 sweep cell of the 2-agent workflow at n = 4)
     python scripts/70_rebuild/e4_critic.py score --model-dir runs/critic_1x \\
         --split $H/split.json --out runs/scores_1x.json                              # GPU
     python scripts/70_rebuild/e4_critic.py evaluate --split $H/split.json \\
-        --reference 20_data/results/E4/reference_heldout/a2/4b/n4_c16_seed3003/buckets.jsonl \\
-        --scores runs/scores_1x.json --undefined-rho exclude --out-dir $H/eval
+        --reference results/E4/reference_heldout/a2/4b/n4_c16_seed3003/buckets.jsonl \\
+        --second-reference results/E4/reference_heldout/a2/4b/n4_c16_seed4004/buckets.jsonl \\
+        --scores runs/scores_1x.json --scores-2x runs/scores_2x.json --scores-4x runs/scores_4x.json \\
+        --undefined-rho exclude --out-dir $H/eval
 
 The 2x and 4x critics retrain the selected configuration with
 `--data-multiplier 2|4 --config-from runs/critic_1x/train_report.json
---extra-buckets <more E1b seed A cells>`; the second reference is the same
-reference cell under replay seed 4004.
+--extra-buckets <more E1b seed A cells>`. The second reference is the same
+reference cell under replay seed 4004, and what it measures is how far two
+independent draws of the reference agree with each other.
 
 Subcommands, in the order they run:
 
@@ -62,8 +63,8 @@ second rule matters because cells built under one seed share alternatives
 across branching factors (E1 a2/4b sweep_n2 and sweep_n4 share 271 of 1,000
 alternatives at the same question).
 
-Why the reference seed must differ from the cell's. The batched replay path
-seeds replay r of alternative j from (run seed, question_id, j, r, role), not
+Why the reference seed must differ from the cell's. Replay r of alternative j
+is seeded from (run seed, question_id, j, r, role), not
 from the replay count, so a sixteen-replay run under the cell's own seed would
 reproduce the cell's four replays as its first four (measured: E1b_g500 n4_c4
 seedA are the first four replays of n4_c8 seedA for 2,000 of 2,000
@@ -82,16 +83,20 @@ import hashlib
 import json
 import math
 import os
-import re
-import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from c3.analysis.rebuild.summary import format_p, git_sha, source_path  # noqa: E402
+
 #: No results manifest ships with the repository; pass --manifest to check the
 #: written keys against one.
 DEFAULT_MANIFEST: Optional[str] = None
@@ -103,13 +108,10 @@ TRAIN_SCHEMA = "c3.e4.train/1"
 SCORES_SCHEMA = "c3.e4.scores/1"
 EVAL_SCHEMA = "c3.e4.eval/1"
 
-#: Preregistration E4: the learning rates of the sweep.
-PREREG_LRS = (1e-5, 3e-5, 1e-4)
-#: Preregistration E4: replays per alternative of the reference.
+#: The learning rates of the sweep.
+SWEEP_LRS = (1e-5, 3e-5, 1e-4)
+#: Replays per alternative of the reference.
 REFERENCE_REPLAYS = 16
-#: Preregistration E4, primary criterion.
-CRITIC_BELOW = 0.5
-C3_AT_LEAST = 0.8
 
 #: The held-out questions as an evaluation suite, and the files that carry them.
 HELDOUT_SUITE = "E4HELDOUT"
@@ -126,20 +128,36 @@ FINAL_CONFIG = "critic_config.json"
 #: the task loader against the repository's configs root.
 WORKFLOW_ROLES = {"a2": "math/roles_duo.json"}
 
-#: Manifest keys this script fills. The verdict key E4.critic_rank is the
-#: maintainers' (results layout revision 2: no script writes a verdict).
+#: Manifest keys this script fills. E4.critic_rank is a yes-or-no key, and no script
+#: writes one.
 KEY_N = "E4.n_points"
 KEY_CRITIC = "E4.critic.rank_corr"
 KEY_C3 = "E4.c3.rank_corr"
 KEY_DIFF = "E4.paired_diff"
 KEY_P = "E4.p"
+KEY_C3_CI_LO = "E4.c3.ci_lo"
 KEY_MULT = {2: "E4.critic_2x.rank_corr", 4: "E4.critic_4x.rank_corr"}
+#: Written when all three critics are given.
+KEY_CRITIC_CI_HI = "E4.critic.ci_hi_max"
+#: Written when a second reference is given: its agreement with the reference, and the
+#: same reading next to C3's on the points every one of these estimates can order.
+KEY_REF2 = "E4.c3_c16.rank_corr"
+KEY_REF2_N = "E4.c3_c16.n_points"
+KEY_COMMON_N = "E4.common.n_points"
+KEY_COMMON_C3 = "E4.common.c3_c4.rank_corr"
+KEY_COMMON_REF2 = "E4.common.ref2_c16.rank_corr"
 VERDICT_KEY = "E4.critic_rank"
-PRIMARY_KEYS = (KEY_N, KEY_CRITIC, KEY_C3, KEY_DIFF, KEY_P)
+PRIMARY_KEYS = (KEY_N, KEY_CRITIC, KEY_C3, KEY_C3_CI_LO, KEY_DIFF, KEY_P)
+SECOND_REFERENCE_KEYS = (KEY_REF2, KEY_REF2_N, KEY_COMMON_N, KEY_COMMON_C3, KEY_COMMON_REF2)
+#: Continuations per alternative at which the second reference has to order a point for
+#: that point to enter the common set (Appendix B.7).
+SECOND_REFERENCE_BUDGETS = (4, 8, 16)
 #: Units as the manifest declares them, for when the manifest is not at hand.
 KEY_UNITS = {KEY_N: "points", KEY_CRITIC: "spearman", KEY_C3: "spearman",
-             KEY_DIFF: "spearman", KEY_P: "p",
-             KEY_MULT[2]: "spearman", KEY_MULT[4]: "spearman"}
+             KEY_C3_CI_LO: "spearman", KEY_DIFF: "spearman", KEY_P: "p",
+             KEY_MULT[2]: "spearman", KEY_MULT[4]: "spearman", KEY_CRITIC_CI_HI: "spearman",
+             KEY_REF2: "spearman", KEY_REF2_N: "points", KEY_COMMON_N: "points",
+             KEY_COMMON_C3: "spearman", KEY_COMMON_REF2: "spearman"}
 
 #: The fields of restart.meta.task_env_cfg that decide the reward.
 REWARD_FIELDS = ("env_name", "math_backend", "reward_mode", "use_math_verify", "episode_length")
@@ -147,10 +165,10 @@ REWARD_FIELDS = ("env_name", "math_backend", "reward_mode", "use_math_verify", "
 #: How a rank correlation that is undefined (one side constant) is treated.
 UNDEFINED_CHOICES = ("exclude", "zero")
 
-#: The training settings the sweep does not vary. Used for
+#: The training settings the sweep does not vary, at the values of Appendix B.7. Used for
 #: the 1x run when the flag is not given, and recorded in every report.
 TRAIN_DEFAULTS: Dict[str, Any] = {
-    "epochs": 3, "batch_size": 16, "max_len": 512, "weight_decay": 0.01,
+    "epochs": 3, "batch_size": 16, "max_len": 1024, "weight_decay": 0.01,
     "head_dropout": 0.0, "pooling": "config", "val_frac": 0.2, "seed": 0,
     "bf16": False,
 }
@@ -158,7 +176,6 @@ TRAIN_DEFAULTS: Dict[str, Any] = {
 TRAIN_HP_FLAGS = ("epochs", "batch_size", "max_len", "weight_decay", "head_dropout",
                   "pooling", "val_frac", "seed", "bf16", "heads", "lrs", "backbone")
 
-DATA_DIR_PATTERN = re.compile(r"^\d{2}_data$")
 BOOTSTRAP_RESAMPLES = 2000
 
 
@@ -173,17 +190,6 @@ class E4Error(RuntimeError):
 
 def now_utc() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def git_sha() -> Optional[str]:
-    """HEAD of the repository holding this file, or None (read-only, never fatal)."""
-    try:
-        out = subprocess.run(["git", "-C", HERE, "rev-parse", "HEAD"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    sha = out.stdout.decode("utf-8", "replace").strip()
-    return sha if out.returncode == 0 and sha else None
 
 
 def generated_by() -> Dict[str, Any]:
@@ -219,50 +225,6 @@ def write_text_atomic(path: str, text: str) -> None:
 
 def write_json(path: str, obj: Any) -> None:
     write_text_atomic(path, json.dumps(obj, ensure_ascii=False, indent=1) + "\n")
-
-
-def source_path(path: str, data_root: Optional[str] = None) -> str:
-    """Path as written into a summary `source` (results layout section 3.4).
-
-    The rule of `c3/analysis/rebuild/summary.py:source_path`, read for any
-    two-digit data directory: cut at `data_root` when given, else at the last
-    segment shaped like a data directory (`20_data`), else keep the path;
-    forward slashes.
-    """
-    full = os.path.abspath(path).replace("\\", "/")
-    if data_root is not None:
-        root = os.path.abspath(data_root).replace("\\", "/").rstrip("/")
-        folded, folded_root = os.path.normcase(full), os.path.normcase(root)
-        if folded == folded_root or folded.startswith(os.path.normcase(root + "/")):
-            parent = root.rsplit("/", 1)[0]
-            return full[len(parent) + 1:]
-        return path.replace("\\", "/")
-    parts = full.split("/")
-    for cut in range(len(parts) - 1, -1, -1):
-        if DATA_DIR_PATTERN.match(parts[cut]):
-            return "/".join(parts[cut:])
-    return path.replace("\\", "/")
-
-
-def format_p(p: Optional[float]) -> Optional[str]:
-    """The manifest's p string, or None when p is undefined.
-
-    Three tiers, plain text (results layout revision 6; same as
-    `c3/analysis/rebuild/summary.py:format_p`): `< 0.001`, `< 0.01`, `= 0.30`.
-    """
-    if p is None:
-        return None
-    try:
-        value = float(p)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(value):
-        return None
-    if value < 0.001:
-        return "< 0.001"
-    if value < 0.01:
-        return "< 0.01"
-    return "= %.2f" % value
 
 
 def finite_or_none(x: Any) -> Optional[float]:
@@ -311,7 +273,7 @@ def question_of(bucket: Mapping[str, Any], where: str) -> str:
 
 
 def context_of(bucket: Mapping[str, Any]) -> str:
-    """The critic's input H_u, composed as the earlier critic script did.
+    """The critic's input H_u.
 
     The question, then the outputs of the roles before the target role in the
     order the bucket stores them. At the first position (every E1 cell) the
@@ -482,7 +444,11 @@ def loo_advantages(means: Sequence[float]) -> List[float]:
 
 def paired_stats(c3: Sequence[float], critic: Sequence[float],
                  n_boot: int = BOOTSTRAP_RESAMPLES, seed: int = 0) -> Dict[str, Any]:
-    """C3 minus critic over paired points: mean, paired t, Wilcoxon, bootstrap interval."""
+    """C3 minus critic over paired points: mean, paired t, Wilcoxon, bootstrap intervals.
+
+    One set of resamples of the points serves the three intervals: the difference and
+    each side's own mean.
+    """
     from scipy import stats
 
     a = np.asarray(list(c3), dtype=float)
@@ -492,7 +458,8 @@ def paired_stats(c3: Sequence[float], critic: Sequence[float],
     n = int(a.size)
     out: Dict[str, Any] = {"n": n, "mean_c3": None, "mean_critic": None, "mean_diff": None,
                            "t": None, "p_t": None, "p_wilcoxon": None,
-                           "boot_ci95": None, "boot_resamples": int(n_boot), "boot_seed": int(seed)}
+                           "boot_ci95": None, "boot_ci95_c3": None, "boot_ci95_critic": None,
+                           "boot_resamples": int(n_boot), "boot_seed": int(seed)}
     if n == 0:
         return out
     d = a - b
@@ -511,8 +478,9 @@ def paired_stats(c3: Sequence[float], critic: Sequence[float],
     if n >= 2 and n_boot > 0:
         rng = np.random.RandomState(int(seed))
         idx = rng.randint(0, n, size=(int(n_boot), n))
-        boot = d[idx].mean(axis=1)
-        out["boot_ci95"] = [float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))]
+        for name, v in (("boot_ci95", d), ("boot_ci95_c3", a), ("boot_ci95_critic", b)):
+            boot = v[idx].mean(axis=1)
+            out[name] = [float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))]
     return out
 
 
@@ -772,8 +740,7 @@ def collect_rows(paths: Sequence[str], held_q: set, held_c: set) -> Tuple[List[D
 
     A record whose question is held out is dropped whole; an alternative whose
     text equals a held-out alternative is dropped; a record with fewer than two
-    alternatives is dropped (as the earlier critic script did). The target is the mean of
-    the alternative's replay returns.
+    alternatives is dropped. The target is the mean of the alternative's replay returns.
     """
     rows: List[Dict[str, Any]] = []
     accounts: List[Dict[str, Any]] = []
@@ -1003,7 +970,7 @@ def predict(model, ids_list: Sequence[Sequence[int]], pad_id: int, device: str,
 def fit(model, ids: Sequence[Sequence[int]], targets: Sequence[float], hp: Mapping[str, Any],
         lr: float, pad_id: int, device: str,
         val: Optional[Tuple[Sequence[Sequence[int]], Sequence[Mapping[str, Any]]]] = None) -> Dict[str, Any]:
-    """AdamW, constant learning rate, MSE on the mean return, fixed epochs (the earlier critic script's recipe)."""
+    """AdamW, constant learning rate, MSE on the mean return, fixed epochs."""
     torch, _m, _t = _torch()
     opt = torch.optim.AdamW(model.parameters(), lr=float(lr), weight_decay=float(hp["weight_decay"]))
     rng = np.random.RandomState(int(hp["seed"]))
@@ -1080,7 +1047,7 @@ def run_train(args: argparse.Namespace) -> Dict[str, Any]:
         hp = _resolve_hp(args)
         hp["backbone"] = args.backbone
         heads = parse_heads(args.heads)
-        lrs = [float(x) for x in (args.lrs or PREREG_LRS)]
+        lrs = [float(x) for x in (args.lrs or SWEEP_LRS)]
         base_paths = [resolve_eval_cell(split, args.eval_buckets)] + list(args.train_buckets or [])
         extra_paths: List[str] = []
         base_ref = None
@@ -1212,7 +1179,7 @@ def run_train(args: argparse.Namespace) -> Dict[str, Any]:
         "hyperparameters": hp,
         "fixed": {"optimizer": "torch.optim.AdamW", "lr_schedule": "constant", "grad_clip": None,
                   "loss": "MSE between the prediction and the mean return of the alternative's replays",
-                  "lrs_are_preregistered": [float(x) for x in lrs] == [float(x) for x in PREREG_LRS]
+                  "lrs_are_the_sweep_default": [float(x) for x in lrs] == [float(x) for x in SWEEP_LRS]
                   if mult == 1 else None,
                   "device": device, "torch": getattr(torch, "__version__", None),
                   "transformers": _transformers_version()},
@@ -1347,50 +1314,40 @@ def _check_reference_cell(ref_records, facts: Mapping[str, Any], ref_path: str) 
     return ref_facts
 
 
-def _boxed(text: str) -> bool:
-    return "\\boxed" in text
+def _reference_points(path: str, split: Mapping[str, Any], facts: Mapping[str, Any],
+                      want: int) -> Tuple[Dict[str, Any], List[Any], List[List[Dict[str, Any]]]]:
+    """A reference cell lined up with the held-out points, or a refusal.
 
+    Returns its facts, its bucket records and, per held-out point in the order of the
+    split, the alternatives with their replays.
+    """
+    if not os.path.isfile(path):
+        raise E4Error("no reference bucket file at %s" % path)
+    records = read_buckets(path)
+    if not records:
+        raise E4Error("the reference file %s holds no buckets" % path)
+    ref_facts = _check_reference_cell(records, facts, path)
 
-def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
-    if args.undefined_rho not in UNDEFINED_CHOICES:
-        raise E4Error("--undefined-rho is one of %s" % ", ".join(UNDEFINED_CHOICES))
-    split, split_sha = load_split(args.split)
-    facts = split["eval_cell"]["facts"]
-    if not os.path.isfile(args.reference):
-        raise E4Error("no reference bucket file at %s" % args.reference)
-    ref_records = read_buckets(args.reference)
-    if not ref_records:
-        raise E4Error("the reference file %s holds no buckets" % args.reference)
-    ref_facts = _check_reference_cell(ref_records, facts, args.reference)
-    want = int(args.reference_replays)
-
-    ref_by_ctx: Dict[int, Tuple[int, Dict[str, Any]]] = {}
-    for lineno, _raw, b in ref_records:
+    by_ctx: Dict[int, Tuple[int, Dict[str, Any]]] = {}
+    for lineno, _raw, b in records:
         ch = b.get("ctx_hash")
         if isinstance(ch, bool) or not isinstance(ch, int):
-            raise E4Error("%s:%d has no integer ctx_hash" % (args.reference, lineno))
-        if ch in ref_by_ctx:
+            raise E4Error("%s:%d has no integer ctx_hash" % (path, lineno))
+        if ch in by_ctx:
             raise E4Error("%s: ctx_hash %d appears on lines %d and %d"
-                          % (args.reference, ch, ref_by_ctx[ch][0], lineno))
-        ref_by_ctx[ch] = (lineno, b)
+                          % (path, ch, by_ctx[ch][0], lineno))
+        by_ctx[ch] = (lineno, b)
 
-    missing = [p["question_id"] for p in split["heldout"] if p["ctx_hash"] not in ref_by_ctx]
+    missing = [p["question_id"] for p in split["heldout"] if p["ctx_hash"] not in by_ctx]
     if missing:
         raise E4Error("the reference covers %d of %d held-out points; missing question_id %s%s"
                       % (len(split["heldout"]) - len(missing), len(split["heldout"]),
                          ", ".join(str(m) for m in missing[:10]), " ..." if len(missing) > 10 else ""))
 
-    scores = {1: _load_scores(args.scores, split_sha, 1, split)}
-    if args.scores_2x:
-        scores[2] = _load_scores(args.scores_2x, split_sha, 2, split)
-    if args.scores_4x:
-        scores[4] = _load_scores(args.scores_4x, split_sha, 4, split)
-
-    points_out: List[Dict[str, Any]] = []
-    dup_total = dup_any = prefix_sig = n_ref_replays = ref_boxed = c3_boxed = n_c3_replays = 0
-    for pi, p in enumerate(split["heldout"]):
-        lineno, rb = ref_by_ctx[p["ctx_hash"]]
-        where = "%s:%d" % (args.reference, lineno)
+    points: List[List[Dict[str, Any]]] = []
+    for p in split["heldout"]:
+        lineno, rb = by_ctx[p["ctx_hash"]]
+        where = "%s:%d" % (path, lineno)
         if question_of(rb, where) != p["question"]:
             raise E4Error("%s: same ctx_hash, different question than held-out question_id %r"
                           % (where, p["question_id"]))
@@ -1404,6 +1361,67 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
             if len(c["returns"]) != want:
                 raise E4Error("%s: an alternative carries %d reference replays, expected %d"
                               % (where, len(c["returns"]), want))
+        points.append(rc)
+    return ref_facts, records, points
+
+
+def _second_reference_reading(points_out: List[Dict[str, Any]],
+                              second: List[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """How far the second reference agrees with the first, over the held-out points.
+
+    Written into every point as `rho_second` (one value per budget of
+    SECOND_REFERENCE_BUDGETS, the last one all its replays) and returned as two means:
+    over the points where the first reference and the whole second one both order the
+    alternatives, and over the common set, where C3's own estimate and the second
+    reference at every budget do so as well.
+    """
+    for po, cands in zip(points_out, second):
+        po["rho_second"] = {
+            str(k): spearman([float(np.mean(c["returns"][:k])) for c in cands], po["reference_means"])
+            for k in SECOND_REFERENCE_BUDGETS}
+    full = str(SECOND_REFERENCE_BUDGETS[-1])
+    whole = [po["rho_second"][full] for po in points_out if po["rho_second"][full] is not None]
+    common = [po for po in points_out if po["rho_c3"] is not None
+              and all(v is not None for v in po["rho_second"].values())]
+    return {
+        "n": len(whole), "rank_corr": float(np.mean(whole)) if whole else None,
+        "common": {"n": len(common),
+                   "c3": float(np.mean([po["rho_c3"] for po in common])) if common else None,
+                   "second": float(np.mean([po["rho_second"][full] for po in common])) if common else None},
+    }
+
+
+def _boxed(text: str) -> bool:
+    return "\\boxed" in text
+
+
+def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
+    if args.undefined_rho not in UNDEFINED_CHOICES:
+        raise E4Error("--undefined-rho is one of %s" % ", ".join(UNDEFINED_CHOICES))
+    split, split_sha = load_split(args.split)
+    facts = split["eval_cell"]["facts"]
+    want = int(args.reference_replays)
+    ref_facts, ref_records, ref_points = _reference_points(args.reference, split, facts, want)
+    second_facts, second_points = None, None
+    if args.second_reference:
+        second_facts, _records, second_points = _reference_points(args.second_reference, split, facts, want)
+        if int(second_facts["seed"]) == int(ref_facts["seed"]):
+            raise E4Error("the second reference carries the reference's replay seed %s: the two would "
+                          "be the same draws" % ref_facts["seed"])
+        if want != SECOND_REFERENCE_BUDGETS[-1]:
+            raise E4Error("the second reference is read at %s continuations per alternative; "
+                          "--reference-replays is %d" % (SECOND_REFERENCE_BUDGETS, want))
+
+    scores = {1: _load_scores(args.scores, split_sha, 1, split)}
+    if args.scores_2x:
+        scores[2] = _load_scores(args.scores_2x, split_sha, 2, split)
+    if args.scores_4x:
+        scores[4] = _load_scores(args.scores_4x, split_sha, 4, split)
+
+    points_out: List[Dict[str, Any]] = []
+    dup_total = dup_any = prefix_sig = n_ref_replays = ref_boxed = c3_boxed = n_c3_replays = 0
+    for pi, p in enumerate(split["heldout"]):
+        rc = ref_points[pi]
         ref_means = [float(np.mean(c["returns"])) for c in rc]
         c3_means = [float(np.mean(c["returns"])) for c in p["candidates"]]
         c3_loo = loo_advantages(c3_means)
@@ -1432,6 +1450,8 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
             "c3_means": c3_means, "c3_replays": [len(c["returns"]) for c in p["candidates"]],
             "c3_loo": c3_loo, "rho_c3": rho_c3, "critic": crit,
         })
+
+    second = _second_reference_reading(points_out, second_points) if second_points is not None else None
 
     def paired(mult: int, convention: str) -> Tuple[Dict[str, Any], Dict[str, int], List[int]]:
         tag = "%dx" % mult
@@ -1488,6 +1508,11 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
         keys[KEY_C3] = {"value": st["mean_c3"], "n": int(st["n"]), "source": sources,
                         "note": ("leave-one-out advantages from the cell's own %s replays per "
                                  "alternative; %s" % (facts.get("replays_per_alt"), common))}
+        if st["boot_ci95_c3"]:
+            keys[KEY_C3_CI_LO] = {"value": st["boot_ci95_c3"][0], "n": int(st["n"]), "source": sources,
+                                  "note": ("lower end of the bootstrap 95%% interval %s of %s (%d "
+                                           "resamples over points)"
+                                           % (st["boot_ci95_c3"], KEY_C3, st["boot_resamples"]))}
         keys[KEY_DIFF] = {"value": st["mean_diff"], "n": int(st["n"]), "source": sources,
                           "note": ("C3 minus critic, mean over %d paired points; bootstrap 95%% "
                                    "interval %s (%d resamples over points)"
@@ -1511,6 +1536,35 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
                      "(%.3fx the rows): %s; undefined rank correlations: %s"
                      % (dm["ratio_rollouts"], dm["ratio_rows"],
                         ", ".join(scores[mult]["model"]["files"]), conv))}
+    ends = {m: results[conv]["%dx" % m]["stats"]["boot_ci95_critic"] for m in scores}
+    if set(ends) == {1, 2, 4} and all(ends.values()):
+        top = max(ends, key=lambda m: ends[m][1])
+        keys[KEY_CRITIC_CI_HI] = {
+            "value": ends[top][1], "n": int(results[conv]["%dx" % top]["stats"]["n"]),
+            "source": sources + [source_path(scores[m]["_path"]) for m in (2, 4)],
+            "note": ("largest upper end of the bootstrap 95%% intervals of the 1x, 2x and 4x critics; "
+                     "attained at %dx: %s" % (top, ends[top]))}
+    if second is not None:
+        src2 = [split["eval_cell"]["source"], source_path(args.reference),
+                source_path(args.second_reference), source_path(args.split)]
+        seeds = "replay seeds %s and %s" % (second_facts.get("seed"), ref_seed)
+        for key, value, n, note in (
+            (KEY_REF2_N, second["n"], second["n"],
+             "held-out points that both references order (%s)" % seeds),
+            (KEY_REF2, second["rank_corr"], second["n"],
+             "rank correlation of the second reference with the first, %d replays per alternative "
+             "each (%s)" % (want, seeds)),
+            (KEY_COMMON_N, second["common"]["n"], second["common"]["n"],
+             "held-out points ordered by the reference, by C3 from the cell's own replays and by the "
+             "second reference at %s replays per alternative"
+             % ", ".join(str(k) for k in SECOND_REFERENCE_BUDGETS)),
+            (KEY_COMMON_C3, second["common"]["c3"], second["common"]["n"],
+             "C3 against the reference on the points of %s" % KEY_COMMON_N),
+            (KEY_COMMON_REF2, second["common"]["second"], second["common"]["n"],
+             "the second reference against the first on the points of %s" % KEY_COMMON_N),
+        ):
+            if value is not None and n:
+                keys[key] = {"value": value, "n": int(n), "source": src2, "note": note}
 
     manifest_checked = False
     if args.manifest and os.path.isfile(args.manifest):
@@ -1527,7 +1581,7 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
                 print("skip %s: not a manifest key" % key, file=sys.stderr)
                 continue
             if str(entry.get("unit")) == "verdict":
-                print("skip %s: verdict key, the maintainers decide it" % key, file=sys.stderr)
+                print("skip %s: a verdict key, which no script writes" % key, file=sys.stderr)
                 continue
             unit = entry.get("unit")
         else:
@@ -1536,20 +1590,22 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
         out_keys[key] = {"value": rec["value"], "n": rec["n"], "unit": unit,
                          "source": list(rec["source"]), "note": rec["note"]}
 
-    wanted = list(PRIMARY_KEYS) + [KEY_MULT[m] for m in (2, 4) if m in scores]
+    wanted = list(PRIMARY_KEYS)
+    # The 2x and 4x critics are in e4_eval.json; the paper prints only the largest of the three
+    # intervals, so a key table without their own keys is complete.
+    wanted += [KEY_MULT[m] for m in (2, 4) if m in scores and (manifest is None or KEY_MULT[m] in manifest)]
+    if set(scores) == {1, 2, 4}:
+        wanted.append(KEY_CRITIC_CI_HI)
+    if second is not None:
+        wanted += list(SECOND_REFERENCE_KEYS)
+    if int(args.bootstrap) <= 0:
+        wanted = [k for k in wanted if k not in (KEY_C3_CI_LO, KEY_CRITIC_CI_HI)]
     missing_keys = [k for k in wanted if k not in out_keys]
     crit_1 = st["mean_critic"]
     c3_1 = st["mean_c3"]
-    criterion = {
-        "primary": "best critic < %.1f and C3 >= %.1f (preregistration E4)" % (CRITIC_BELOW, C3_AT_LEAST),
-        "critic": crit_1, "c3": c3_1,
-        "critic_below": (crit_1 < CRITIC_BELOW) if crit_1 is not None else None,
-        "c3_at_least": (c3_1 >= C3_AT_LEAST) if c3_1 is not None else None,
-        "undefined_rho": conv,
-        "decided_by": "the maintainers; %s is not written by this script" % VERDICT_KEY,
-    }
+    headline = {"critic": crit_1, "c3": c3_1, "undefined_rho": conv}
     diagnostics = {
-        "reference_points_not_heldout": len(ref_by_ctx) - len(points_out),
+        "reference_points_not_heldout": len(ref_records) - len(points_out),
         "reference_candidate_reuse": all(bool((b.get("meta") or {}).get("candidate_reuse"))
                                          for _l, _r, b in ref_records),
         "reference_replay_texts_equal_to_a_c3_replay": dup_total,
@@ -1571,6 +1627,9 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
             "split": {"path": source_path(args.split), "sha256": split_sha},
             "eval_cell": {"path": split["eval_cell"]["source"], "sha256": split["eval_cell"]["sha256"]},
             "reference": {"path": source_path(args.reference), "sha256": sha256_file(args.reference)},
+            "second_reference": ({"path": source_path(args.second_reference),
+                                  "sha256": sha256_file(args.second_reference)}
+                                 if args.second_reference else None),
             "scores": {"%dx" % m: {"path": source_path(d["_path"]), "sha256": sha256_file(d["_path"])}
                        for m, d in scores.items()},
             "reference_replays_expected": want,
@@ -1579,7 +1638,8 @@ def run_evaluate(args: argparse.Namespace) -> Dict[str, Any]:
                                  "files": d["model"]["files"], "hyperparameters": d["model"]["hyperparameters"]}
                     for m, d in scores.items()},
         "results": results,
-        "criterion": criterion,
+        "second_reference": second,
+        "headline": headline,
         "keys": out_keys,
         "missing_keys": missing_keys,
         "manifest_checked": manifest_checked,
@@ -1629,8 +1689,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--config-from", default=None, help="2x/4x: the 1x run's train_report.json")
     t.add_argument("--extra-buckets", nargs="*", default=None, help="2x/4x: bucket files added to the base data")
     t.add_argument("--backbone", default=None, help="mmBERT-base snapshot directory (or hub id under HF_HUB_OFFLINE)")
-    t.add_argument("--heads", nargs="*", default=None, help="name=linear or name=w1,w2 (two sizes per the preregistration)")
-    t.add_argument("--lrs", nargs="*", type=float, default=None, help="default: the preregistered 1e-5 3e-5 1e-4")
+    t.add_argument("--heads", nargs="*", default=None, help="name=linear or name=w1,w2 (the paper's run: small=linear large=768)")
+    t.add_argument("--lrs", nargs="*", type=float, default=None, help="default: 1e-5 3e-5 1e-4")
     t.add_argument("--epochs", type=int, default=None)
     t.add_argument("--batch-size", dest="batch_size", type=int, default=None)
     t.add_argument("--max-len", dest="max_len", type=int, default=None)
@@ -1654,6 +1714,9 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("evaluate", help="rank correlations against the reference, paired test, summary.json")
     e.add_argument("--split", required=True)
     e.add_argument("--reference", required=True, help="buckets.jsonl of the reference replays")
+    e.add_argument("--second-reference", dest="second_reference", default=None,
+                   help="buckets.jsonl of the same reference under another replay seed: adds how far "
+                        "the two references agree")
     e.add_argument("--scores", required=True, help="scores of the 1x critic")
     e.add_argument("--scores-2x", dest="scores_2x", default=None)
     e.add_argument("--scores-4x", dest="scores_4x", default=None)
@@ -1688,7 +1751,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif args.cmd == "evaluate":
             doc = run_evaluate(args)
             print(json.dumps({"keys": {k: v["value"] for k, v in doc["keys"].items()},
-                              "criterion": doc["criterion"]}, ensure_ascii=False, indent=1))
+                              "headline": doc["headline"]}, ensure_ascii=False, indent=1))
             if doc["missing_keys"]:
                 # The per-point record is written so the reason can be read; the exit code
                 # says the summary is short of keys (no paired points, or an undefined p).

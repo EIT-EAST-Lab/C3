@@ -2,11 +2,11 @@
 """The monitoring curve of one E2 run directory.
 
     python -m c3.analysis.rebuild.e2_curves \
-        --run 20_data/results/E2/a2_4b/c3/train_s0 --out curve.json
+        --run results/E2/a2_4b/c3/train_s0 --out curve.json
 
 Where the points come from
 --------------------------
-The arms of this round launch with `--eval_every_ratio 0.25`, so
+The long-generation runs launch with `--eval_every_ratio 0.25`, so
 `openrlhf/cli/train_ppo_ray.py` turns that into `eval_steps = round(max_steps *
 0.25)` and the trainer evaluates four times inside the run. Each pass ends in
 `openrlhf/trainer/ppo_trainer_plugins.py:evaluate`, which builds
@@ -36,12 +36,11 @@ curve does not, which is why a point of this document keeps the years apart.
 
 The fallback when that file did not reach the results tree
 ----------------------------------------------------------
-The trainer writes the metrics file into its own run directory, and an archive
-step that copies only `run_config.json`, `budget_ledger.jsonl`, `c3_task.yaml`
-and `train.log` into
-the results tree leaves that one behind. On a run whose container is gone the metrics
-file is therefore unrecoverable, and the only surviving copy of the same
-numbers is the line the same evaluation pass logged:
+The trainer writes the metrics file into its own run directory, and copying only
+`run_config.json`, `budget_ledger.jsonl`, `c3_task.yaml` and `train.log` into
+the results tree leaves that one behind. When the run directory is gone too, the
+only surviving copy of the same numbers is the line the same evaluation pass
+logged:
 
     ... global_step 78, eval_metrics: {'eval_MATH500_pass4': 0.94,
                                        'eval_MATH500_pass1': 0.8875, ...}
@@ -69,10 +68,9 @@ and sample with its `global_step` and `datasource`; this script counts the
 distinct `question_id` per suite there. When that file is absent the count is
 reported as `null` and named in `not_recorded`, never guessed.
 
-This document feeds curves only. Preregistration revision 18 (d) keeps the
-monitoring evaluation out of every reported number: four samples per problem at
-temperature 0.7 is not the evaluation of record, which is
-`scripts/70_rebuild/final_eval.py`.
+This document feeds curves only. The monitoring evaluation stays out of every
+reported number: four samples per problem at temperature 0.7 is not the
+final evaluation, which is `scripts/70_rebuild/final_eval.py`.
 
 Only the standard library is imported.
 """
@@ -112,11 +110,9 @@ SCHEMA = "c3.e2_curves/1"
 METRICS_NAME = "eval_during_train.jsonl.metrics.jsonl"
 QUESTIONS_NAME = "eval_during_train.jsonl"
 
-#: The trainer log, the fallback source of the same points. It is the file the
-#: archive step of the platform does copy into the results tree, which is why a
-#: run whose container is gone still has its curve here and nowhere else. Spelt
-#: the same as `c3.analysis.rebuild.e2_tokens.LOG_NAME`, which reads the token
-#: account off the other kind of line in the same file.
+#: The trainer log, the fallback source of the same points. Spelt the same as
+#: `c3.analysis.rebuild.e2_tokens.LOG_NAME`, which reads the token account off the
+#: other kind of line in the same file.
 LOG_NAME = "train.log"
 
 #: `eval_MATH500_pass4` -> suite MATH500, k 4. The suite part is greedy and the
@@ -196,8 +192,7 @@ STRUCTURAL_GAPS = (
     {
         "quantity": "per_question_correctness_of_a_curve_point",
         "why": ("the metrics file carries suite means only. The per-problem rows are in "
-                "eval_during_train.jsonl, which the platform does not copy into the results "
-                "tree"),
+                "eval_during_train.jsonl of the run directory"),
         "would_need": "that file beside the metrics file",
     },
     {
@@ -282,9 +277,9 @@ def _point(row: Mapping[str, Any]) -> Dict[str, Any]:
 def read_metrics_file(path: str) -> Dict[str, Any]:
     """Every evaluation point of one metrics file, in step order.
 
-    A step written more than once keeps its last row, the convention the
-    results layout already states for the evaluation records; the writer dedupes
-    per process, so a second row for a step means a resumed run.
+    A step written more than once keeps its last row, as in the evaluation
+    records; the writer dedupes per process, so a second row for a step means a
+    resumed run.
     """
     out: Dict[str, Any] = {
         "path": source_path(path),

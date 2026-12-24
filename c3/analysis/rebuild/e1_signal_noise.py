@@ -16,25 +16,26 @@ two continuations is skipped. The signal is the difference of the two averages;
 it can be slightly negative when the true spread is at the noise floor, and it
 is reported as computed.
 
-The split-half reliability the decomposition implies follows with nothing
-fitted. Each half of a split averages c/2 of the c continuations, so its noise
-variance is 2N, and the expected correlation between the two halves is
+The decomposition also says how well two halves of a cell should agree, with no
+fitted quantity. Each half of a split averages c/2 of the c continuations, so
+its noise variance is 2N, and the share of a half's variance that is signal is
 
-    implied reliability  =  S / (S + 2N).
+    implied reliability  =  S / (S + 2N),
 
-In the paper (arXiv:2603.06859v3) these are the "Implied" column of Table 1
-(S / (S + 2N) for the six workflows) and the lower block of Table 3 (S and N).
+the correlation of the two halves over the whole cell. The measured reliability
+is the within-group rank correlation of `splithalf`, averaged over the decision
+points both halves can order.
+
+In the paper these are the "Implied" column of Table 1 (S / (S + 2N) for the six
+workflows) and the lower block of Table 3 (S and N). Two checks of Appendix B.5
+are written next to them: the largest gap between the implied and the measured
+reliability, and the same reading with Pearson in place of Spearman.
 
     python -m c3.analysis.rebuild.e1_signal_noise \\
-        --results 20_data/results/E1 --out signal_noise_summary.json \\
-        [--e1-summary 20_data/results/E1/summary.json]
+        --results results/E1 --out results/E1/signal_noise_summary.json
 
 `--results` is the E1 tree `e1_cells.py` writes
-(`<workflow>/<model>/sweep_n<n>/buckets.jsonl`). With `--e1-summary`, the
-summary `aggregate_e1` wrote, the largest gap between the implied and the
-measured per-decision reliability is written as well.
-
-Only the standard library is imported here.
+(`<workflow>/<model>/sweep_n<n>/buckets.jsonl`).
 """
 
 from __future__ import annotations
@@ -47,12 +48,14 @@ import statistics
 import sys
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from . import splithalf as sh
 from .summary import git_sha, source_path
 
 __all__ = [
     "WORKFLOWS",
     "decompose",
     "implied_reliability",
+    "measured_reliability",
     "bucket_path",
     "build_keys",
     "main",
@@ -100,7 +103,7 @@ def decompose(rows: Iterable[Mapping[str, Any]]) -> Tuple[float, float, int]:
 
 
 def implied_reliability(signal: float, noise: float) -> float:
-    """S / (S + 2N): the split-half correlation the decomposition predicts."""
+    """S / (S + 2N): the share of one half's variance that is signal."""
     denom = float(signal) + 2.0 * float(noise)
     if not denom > 0.0:
         raise ValueError("S + 2N is not positive (%r)" % denom)
@@ -111,15 +114,23 @@ def bucket_path(results: str, workflow: str, model: str = DEFAULT_MODEL, n: int 
     return os.path.join(results, workflow, model, "sweep_n%d" % int(n), "buckets.jsonl")
 
 
-def _measured_rel(e1_summary: Mapping[str, Any], workflow: str, model: str, n: int) -> Optional[float]:
-    keys = e1_summary.get("keys") or {}
-    entry = keys.get("E1.per_decision_n%d.%s.%s.rel" % (int(n), workflow, model))
-    if not isinstance(entry, Mapping):
+def measured_reliability(
+    rows: Sequence[Mapping[str, Any]], n: int = DEFAULT_N
+) -> Optional[Tuple[float, float, int]]:
+    """(Spearman, Pearson, groups): split-half reliability of one cell, both readings.
+
+    The groups, the even and odd halves and the exclusion rule are those of
+    `splithalf`, so the first number is the one `aggregate_e1` writes; the second
+    correlates the same half advantages instead of their ranks. None when no group
+    can be read.
+    """
+    min_cands = 2 if int(n) == 2 else sh.DEFAULT_MIN_CANDS
+    pairs = [(sh.bucket_splithalf(b, min_cands=min_cands), sh.bucket_pearson(b, min_cands=min_cands))
+             for b in rows]
+    pairs = [(s, p) for s, p in pairs if s is not None and p is not None]
+    if not pairs:
         return None
-    value = entry.get("value")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
+    return (statistics.mean(s for s, _ in pairs), statistics.mean(p for _, p in pairs), len(pairs))
 
 
 def build_keys(
@@ -128,7 +139,6 @@ def build_keys(
     workflows: Sequence[str] = WORKFLOWS,
     model: str = DEFAULT_MODEL,
     n: int = DEFAULT_N,
-    e1_summary: Optional[Mapping[str, Any]] = None,
     stream=None,
 ) -> Dict[str, Dict[str, Any]]:
     """The summary keys of the decomposition, one block per workflow found.
@@ -138,14 +148,15 @@ def build_keys(
     """
     out = sys.stderr if stream is None else stream
     keys: Dict[str, Dict[str, Any]] = {}
-    devs: List[Tuple[float, str, float, float]] = []
+    readings: List[Tuple[str, float, float, float]] = []
     rel_sources: List[str] = []
     for wf in workflows:
         path = bucket_path(results, wf, model, n)
         if not os.path.isfile(path):
             print("skip %s: no %s" % (wf, source_path(path)), file=out)
             continue
-        signal, noise, used = decompose(_rows(path))
+        rows = list(_rows(path))
+        signal, noise, used = decompose(rows)
         src = [source_path(path)]
         prefix = "E1.signal_noise.%s.%s" % (wf, model)
         keys[prefix + ".signal_var"] = {
@@ -163,25 +174,34 @@ def build_keys(
             "value": implied, "n": used, "unit": "correlation", "source": src,
             "note": "S / (S + 2N) with S = %.6f and N = %.6f" % (signal, noise),
         }
-        if e1_summary is not None:
-            measured = _measured_rel(e1_summary, wf, model, n)
-            if measured is None:
-                print("skip the deviation of %s: the E1 summary has no per-decision reliability" % wf,
-                      file=out)
-            else:
-                devs.append((abs(implied - measured), wf, implied, measured))
-                rel_sources.extend(src)
-    if devs and len(devs) == len(workflows):
-        worst = max(devs)
-        keys["E1.predicted_rel.max_abs_dev"] = {
-            "value": worst[0], "n": len(devs), "unit": "correlation", "source": rel_sources,
-            "note": ("max over %s of |implied - measured per-decision reliability|; attained at %s: "
-                     "|%.4f - %.4f| = %.4f" % (", ".join(w for _, w, _, _ in devs), worst[1], worst[2],
-                                                worst[3], worst[0])),
-        }
-    elif e1_summary is not None:
-        print("E1.predicted_rel.max_abs_dev not written: %d of %d workflows have both readings"
-              % (len(devs), len(workflows)), file=out)
+        measured = measured_reliability(rows, n)
+        if measured is None:
+            print("skip the deviation of %s: no group of the cell carries a split-half reading" % wf,
+                  file=out)
+        else:
+            readings.append((wf, implied, measured[0], measured[1]))
+            rel_sources.extend(src)
+    if readings and len(readings) == len(workflows):
+        names = ", ".join(r[0] for r in readings)
+        for key, what, gap in (
+            ("E1.predicted_rel.max_abs_dev", "|implied - measured per-decision reliability|",
+             lambda r: (r[1], r[2])),
+            ("E1.pearson.max_abs_dev_vs_predicted", "|Pearson split-half reliability - implied|",
+             lambda r: (r[3], r[1])),
+            ("E1.pearson.max_abs_diff_vs_spearman", "|Pearson - Spearman split-half reliability|",
+             lambda r: (r[3], r[2])),
+        ):
+            worst = max(readings, key=lambda r: abs(gap(r)[0] - gap(r)[1]))
+            left, right = gap(worst)
+            keys[key] = {
+                "value": abs(left - right), "n": len(readings), "unit": "correlation",
+                "source": rel_sources,
+                "note": ("max over %s of %s; attained at %s: |%.4f - %.4f| = %.4f"
+                         % (names, what, worst[0], left, right, abs(left - right))),
+            }
+    else:
+        print("the largest gaps are not written: %d of %d workflows have both readings"
+              % (len(readings), len(workflows)), file=out)
     return keys
 
 
@@ -215,18 +235,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--workflows", default=",".join(WORKFLOWS), help="comma separated workflow names")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="model directory name of the cells")
     ap.add_argument("--n", type=int, default=DEFAULT_N, help="branching factor of the cells (sweep_n<n>)")
-    ap.add_argument("--e1-summary", default="",
-                    help="the summary aggregate_e1 wrote; adds E1.predicted_rel.max_abs_dev")
     args = ap.parse_args(argv)
 
     workflows = [w.strip() for w in args.workflows.split(",") if w.strip()]
-    e1_summary = None
-    if args.e1_summary:
-        with open(args.e1_summary, "r", encoding="utf-8") as fh:
-            e1_summary = json.load(fh)
     try:
-        keys = build_keys(args.results, workflows=workflows, model=args.model, n=args.n,
-                          e1_summary=e1_summary)
+        keys = build_keys(args.results, workflows=workflows, model=args.model, n=args.n)
     except (OSError, ValueError) as exc:
         print("[e1_signal_noise] %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
         return 2

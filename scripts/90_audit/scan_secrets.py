@@ -45,6 +45,7 @@ ROOT_ONLY_EXCLUDE_DIRS = {
     "dist",
     "ckpt",
     "artifacts",
+    "results",
     "data",
     "runs",
     "wandb",

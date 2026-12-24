@@ -14,17 +14,16 @@ empty message or as a placeholder message, `meta.null_form`). Against that arm:
 Sign convention: bias is "with the message" minus "without it", so a positive
 bias means removing the message costs return.
 
-Stratification, with the thresholds fixed before any bias is looked at (the
-frozen analysis plan, E3): split at the median influence, then split the high
-half by whether the real alternatives differed in value at all (delta_q > 0).
+Stratification, with thresholds that do not look at the bias: split at the
+median influence, then split the high half by whether the real alternatives
+differed in value at all (delta_q > 0).
 
-Red-team checks carried over from the earlier paired-analysis script this
-module replaces: R1 the baseline level is always reported, because an injection
+Three checks: R1 the baseline level is always reported, because an injection
 that collapses the downstream agent would manufacture a large bias for a reason
 that has nothing to do with credit; R2 the two realisations of the null action
 are compared as a paired difference (`null_forms_paired`); R3 the
 bias-influence correlation is deliberately NOT computed here, since it needs a
-partial that the analysis plan does not claim.
+partial correlation the paper does not report.
 
 Module-level imports are limited to numpy, scipy and the standard library.
 """
@@ -66,18 +65,17 @@ CUTOFF_PCTS = (60, 50, 40, 30)
 #: default because it makes the 50% cutoff identical to the primary median
 #: split, and because influence has heavy ties at zero (many decision points
 #: produce one single downstream answer), where "gt" would empty the high half.
+#: So the paper's "above the median" (Appendix B.6) reads "at or above" here.
 DEFAULT_HIGH_SIDE = "ge"
 
-#: The three strata of the split the analysis plan fixes, in the order they are
-#: reported.
+#: The three strata of the split, in the order they are reported.
 STRATUM_NAMES = ("high_infl_diff", "high_infl_nodiff", "low_infl")
 
 #: Below this many points a stratum is reported as degenerate. It is a REPORTING
-#: threshold only: the split rule itself is fixed in the analysis plan and is not touched
-#: here, and no key is dropped because of it. What it catches is the failure mode
-#: seen on the first real E3a cell, where the influence estimator returned
-#: exactly zero on most decision points, so the median split put almost every
-#: point on the high side and left the low stratum with a handful.
+#: threshold only: the split rule is not touched by it, and no key is dropped
+#: because of it. What it catches is an influence estimator that returns exactly
+#: zero on most decision points: the median split then puts almost every point on
+#: the high side and leaves the low stratum with a handful.
 MIN_STRATUM_N = 10
 
 
@@ -92,11 +90,10 @@ def _t_p(differences: Sequence[float]) -> float:
     A paired t on (a, b) is the one-sample t on a - b, so this covers both the
     bias-against-zero test and the null-form paired test.
 
-    Convention for the degenerate case, which the spec left to this work
-    package: if every difference is exactly zero the two samples are identical,
-    so there is nothing to reject and p = 1.0 (scipy returns nan there, because
-    the standard error is zero). A constant non-zero difference keeps scipy's
-    own answer, p = 0.0. Fewer than two values gives nan.
+    Convention for the degenerate case: if every difference is exactly zero the
+    two samples are identical, so there is nothing to reject and p = 1.0 (scipy
+    returns nan there, because the standard error is zero). A constant non-zero
+    difference keeps scipy's own answer, p = 0.0. Fewer than two values gives nan.
     """
     d = np.asarray(list(differences), dtype=float)
     if d.size < 2:
@@ -218,10 +215,8 @@ def _degenerate_strata(strata: Mapping[str, Any], *, stream=None) -> Dict[str, s
 
     One line per thin stratum on stderr, and the same sentence returned so it can
     ride into the note of every key read off that stratum. Nothing is dropped and
-    no threshold moves: the split rule is fixed in the analysis plan, and whether
-    a degenerate split means the measurement has to be rerun is the maintainers'
-    call, taken on a summary that says so out loud instead of on a number that
-    looks ordinary.
+    no threshold moves; the summary says out loud that the split is degenerate
+    instead of printing a number that looks ordinary.
     """
     out = stream if stream is not None else sys.stderr
     messages: Dict[str, str] = {}
@@ -241,7 +236,7 @@ def bias_map_report(
     high_side: str = DEFAULT_HIGH_SIDE,
     stream=None,
 ) -> Dict[str, Any]:
-    """Every quantity the E3a keys are read off, plus the red-team R1 level.
+    """Every quantity the E3a keys are read off, plus the return of the null arm itself.
 
     The top stratum is "high influence and the alternatives differed in value";
     the rest is everything else, which is the denominator of the concentration
@@ -349,7 +344,7 @@ def null_forms_paired(
     points_a: Sequence[Mapping[str, Any]],
     points_b: Sequence[Mapping[str, Any]],
 ) -> Dict[str, Any]:
-    """Red-team R2: the two realisations of the null action, paired by question.
+    """The two realisations of the null action, paired by question.
 
     Only question ids present on both sides take part. Returns the paired mean
     difference (b minus a), its two-sided t p value and the number of pairs.
@@ -402,7 +397,7 @@ def e3a_key_values(
     keys exist in the manifest (per-stratum mean_bias / median / iqr_lo / iqr_hi
     and high_infl_nodiff.zero_n); they are computed in `bias_map_report` and
     `extra_strata_keys=True` emits them, but the default stays with the
-    enumerated set, since which keys an aggregation fills is the maintainers' call.
+    enumerated set.
 
     A key whose value is nan, whose p value is not computable, or whose own n is
     zero is left out entirely rather than written as null: a statistic with no
@@ -443,11 +438,11 @@ def e3a_key_values(
 
     put("E3a.n_points", n_points, n_points,
         "decision points with a landed null arm and at least one real alternative")
-    # Red-team R1 has no manifest key of its own, so the level of the injected
-    # arm rides in this note: a bias read without it cannot be judged.
+    # The return of the injected arm has no key of its own, so it rides in this
+    # note: a bias read without it cannot be judged.
     put("E3a.bias.mean", report["bias"]["mean"], n_points,
         "mean over decision points of (mean real return) minus (null arm return); "
-        "R1 null arm return: mean %.4f, median %.4f, zero at %d of %d points"
+        "null arm return: mean %.4f, median %.4f, zero at %d of %d points"
         % (report["baseline_level"]["mean"], report["baseline_level"]["median"],
            report["baseline_level"]["zero_n"], n_points))
     put_p("E3a.bias.p", report["bias"]["p"], n_points, "one-sample t against zero, two-sided")

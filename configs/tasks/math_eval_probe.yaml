@@ -2,8 +2,8 @@
 #
 # Evaluation only. The training block is byte for byte the one in math.yaml, so
 # the probe measures the same policy on the same task definition and differs from
-# the main task in one place: the evaluation suites. Nothing here trains, and no
-# paper number comes from this file.
+# it in one place: the evaluation suites. Nothing here trains, and no paper number
+# comes from this file.
 #
 # The eight suites are MATH500, the five benchmark candidates (Minerva-Math,
 # OlympiadBench, AMC23, AIME24, AIME25) and the two ceiling controls (GSM8K-test,

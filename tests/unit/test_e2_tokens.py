@@ -3,10 +3,8 @@
 
 Every fixture is a few synthetic lines of a trainer log and a few rows of a
 budget ledger; nothing here reads real data or needs the training stack. What
-is pinned is mostly the refusal to guess: the January script this one follows
-fell back to 2048 samples and 512 tokens for a step line that did not carry the
-field, and the whole point of the rewrite is that a step like that is counted
-and left out instead.
+is pinned is mostly the refusal to guess: a step line that does not carry a field
+is counted and left out of the totals, and no default stands in for it.
 
     python -m pytest tests/unit/test_e2_tokens.py -q
 """
@@ -153,7 +151,7 @@ def test_the_message_may_carry_no_iteration_total():
 #: What Ray flushes onto the end of a status line when a second actor writes at
 #: the same moment: its own prefix, then a message of its own that carries
 #: braces inside a string. Taken from the shape of the seven such lines in
-#: 20_data/results/E2/a2_4b/c3/train_s0/train.log.
+#: results/E2/a2_4b/c3/train_s0/train.log.
 INTERLEAVED_TAIL = ("\x1b[36m(PPOTrainer pid=1)\x1b[0m We did not manage to extract a prediction "
                     "in the correct format. Gold: ['\\\\boxed{H, E}'], Pred: ['E, H']\n")
 
@@ -245,8 +243,8 @@ def test_the_launch_arguments_are_narrowed_and_the_ledger_gives_the_wall_clock(t
 # -----------------------------------------------------------------------------
 
 
-#: The shape of the MAGRPO arm of this round: a stretch of steps at a steady
-#: pace, the container reclaimed, then the rest of the steps on another one.
+#: The shape of a resumed run: a stretch of steps at a steady pace, a stop of a
+#: day, then the rest of the steps.
 STEADY_S = 600
 HOLE_S = 24 * 3600 + 1_000
 
@@ -266,7 +264,7 @@ def resumed_ledger_rows(before=5, after=4, *, hole=HOLE_S, start=1_000_000, pace
 
 
 def test_a_ledger_with_a_day_long_hole_bills_only_its_two_training_segments(tmp_path):
-    """The hole is the container swap, and the run was not training inside it."""
+    """The hole is the stop, and the run was not training inside it."""
     run = os.path.join(str(tmp_path), "train_s0")
     write_ledger(run, resumed_ledger_rows())
     ledger = et.read_run(run)["ledger"]
@@ -385,7 +383,7 @@ def test_a_line_that_does_not_parse_is_counted_and_not_dropped_silently(tmp_path
 
 
 def test_a_step_missing_the_sample_count_is_left_out_of_the_totals(tmp_path):
-    """The January script fell back to 2048 samples here. Nothing falls back."""
+    """No default sample count stands in for the missing one."""
     run = os.path.join(str(tmp_path), "train_s0")
     write_log(run, [step_line(1, response=500.0, total=900.0, samples=300),
                     step_line(2, response=600.0, total=1000.0, samples=None)])
@@ -406,7 +404,7 @@ def test_a_step_missing_the_sample_count_is_left_out_of_the_totals(tmp_path):
 
 
 def test_a_step_missing_a_length_is_left_out_the_same_way(tmp_path):
-    """The January script fell back to 512 tokens here."""
+    """No default length stands in for the missing one."""
     run = os.path.join(str(tmp_path), "train_s0")
     write_log(run, [step_line(1, response=None, total=900.0, samples=300)])
 

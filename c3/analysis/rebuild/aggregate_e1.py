@@ -1,36 +1,21 @@
 # c3/analysis/rebuild/aggregate_e1.py
 """
-E1 aggregation: scan the reliability cells, write 20_data/results/E1/summary.json.
+E1 aggregation: scan the reliability cells, write results/E1/summary.json.
 
     python -m c3.analysis.rebuild.aggregate_e1 \
-        --results 20_data/results/E1 --manifest results/manifest.json --out summary.json
+        --results results/E1 --manifest configs/results_keys_v3.json --out summary.json
 
-Directory layout (the results layout, section 2, as revised on 2026-09-14):
+Directory layout:
 
     <results>/<workflow>/<model>/sweep_n{2,3,4,6,8}/buckets.jsonl
 
-Two result trees have this layout, and they are different measurements: `E1` is
-the question-pool study the paper reports, `E1_math500all` the full-suite
-appendix comparison. Their keys must not collide, so the appendix tree is
-aggregated with `--key_prefix E1app` and writes `E1app.*`. Running the appendix
-tree under the default prefix is refused rather than silently overwritten, and
-every summary records the tree it read (`results_root`) and the prefix it wrote
-(`key_prefix`) at the top level.
-
-One key of this experiment is not produced here. `E1.c10.median_prefix_tokens`
-is the median number of tokens one replay of the ten-agent chain REGENERATES
-downstream (the maintainers' decision of 2026-09-15), so it needs a tokenizer
-and the model files. It is produced platform side by
-`scripts/70_rebuild/replay_tokens.py`, which writes its own summary.json through
-this package's writer.
-
-That is not the length of the prefix, although the key is still named for one.
-Every E1 cell is measured at the first role in topological order, so the prefix
-at the measured position is the question and nothing else: the same text in
-every workflow, carrying no information about depth. What the ten-agent chain
-actually costs, and what makes its credit estimate noisy, is the downstream text
-every replay has to regenerate. The key keeps its manifest name until the
-maintainers rename it there.
+A sweep over another question set has the same layout and is another
+measurement: `e1_cells.py --split MATH500 --results_root <root>/E1_math500all`
+runs all 500 problems of MATH500 instead of the question pool the paper uses.
+Its keys must not collide with the pool's, so that tree is aggregated with
+`--key_prefix E1full`. Running it under the default prefix is refused rather
+than silently overwritten, and every summary records the tree it read
+(`results_root`) and the prefix it wrote (`key_prefix`) at the top level.
 
 The sweep cells are the only measurement. The fixed-budget and per-decision
 rows of the manifest are read off the sweep cells, because a fixed instance
@@ -47,30 +32,27 @@ Every sweep cell also carries a noise measurement, and it needs no second run:
 the even and the odd replays of one group are two independent estimates of the
 same advantage vector at the same decision point, so
 `Var(A_even - A_odd) / 2` is the noise of one half and the law predicts it at
-the half's own budget. That is the reading revision 19 of the preregistration
-(2026-09-15) made its secondary criteria a' and b', and it is the same
-estimator E1b reads off two continuation seeds: one implementation, in
-noise_law.py, called with two different pairs of sides.
+the half's own budget. It is the same estimator E1b reads off two continuation
+seeds: one implementation, in noise_law.py, called with two different pairs of
+sides.
 
     E1.noise_ratio.<wf>.<model>.n<N>{,_ci_lo,_ci_hi}   per cell
+    E1.noise_ratio.4b.{min,max}                        over the Qwen3-4B cells
     E1.noise_ratio.median                              over the scan cells
     E1.noise_ratio.vs_n_rho{,_ci_lo,_ci_hi}            over the scan cells
-    E1.noise_ratio.n4_all_in_band                      the verdict of b'
 
-The last of those is a verdict key, so no script writes it (`summary.key_refusal`
-refuses any key whose unit is "verdict"). The aggregation prints the six readings
-it would be decided on and leaves the decision to the maintainers.
+Whether the six workflows at branching 4 are all inside the band is printed with
+the six ratios it is read from.
 
-Two alternatives is a special case of the estimator, not a missing measurement
-(the maintainers' decision of 2026-09-15). A two-alternative group's split-half
+Two alternatives is a special case of the estimator, not a missing measurement.
+A two-alternative group's split-half
 correlation can only be +1 or -1, so the sweep row of that cell carries the
 direction agreement rate (the share of +1) while the fixed-budget row of mt4,
 whose unit is a correlation, carries the mean correlation itself; the two are
 the same reading, since mean rho = 2 x agreement - 1. Both are computed on the
 same pool, the one the exclusion rule leaves with min_cands=2.
 
-This script never writes the manifest and never writes a verdict key: filling a
-value is the maintainers' action, taken outside this repository. Keys the
+This script never writes the manifest and never writes a verdict key. Keys the
 manifest does not define are skipped with a line on stderr, so the key set of a
 summary is always a subset of the manifest's.
 
@@ -98,17 +80,17 @@ __all__ = [
     "scan_e1_cells",
     "build_e1_summary",
     "DEFAULT_KEY_PREFIX",
-    "APPENDIX_ROOT_NAME",
-    "APPENDIX_KEY_PREFIX",
+    "FULL_SUITE_ROOT_NAME",
+    "FULL_SUITE_KEY_PREFIX",
     "key_prefix_refusal",
     "main",
 ]
 
-# Vocabulary of the layout (the results layout, section 2).
+# Vocabulary of the directory layout.
 WORKFLOWS = ("a2", "a3", "mt4", "branch", "c5", "c10")
 MODELS = ("4b", "m2", "code")
 SWEEP_N = (2, 3, 4, 6, 8)
-# Directory names the revised layout retired; seeing one is worth a line.
+# Directory names an earlier layout used; seeing one is worth a line.
 RETIRED_RULES = ("fixed_b8", "pd_n4")
 
 # The six workflows the cross-workflow keys range over, in schema order.
@@ -117,19 +99,7 @@ PD_WORKFLOWS = ("a2", "a3", "mt4", "c5", "c10", "branch")
 FIXED_B8_SOURCE = {"a2": (4, 2), "a3": (3, 3), "mt4": (2, 4)}  # workflow -> (n, K)
 PD_SOURCE_N = 4
 
-# The printed name of each workflow, for the manifest keys whose value is a name
-# rather than a number (the maintainers' decision of 2026-09-15). The directory name is an
-# internal label; these are the words the paper uses.
-ARM_DISPLAY_NAMES = {
-    "a2": "two-agent",
-    "a3": "three-agent",
-    "mt4": "four-turn",
-    "branch": "branching",
-    "c5": "five-agent chain",
-    "c10": "ten-agent chain",
-}
-
-# Statistical settings (the frozen analysis plan and the results layout, section 4).
+# Statistical settings.
 MIN_CANDS = 3
 # Two-alternative cells: the exclusion rule's alternative count is relaxed to 2,
 # which is the only way the manifest's branching-2 rows can be measured at all.
@@ -140,10 +110,11 @@ SEED = 0
 
 BUCKET_FILE = "buckets.jsonl"
 
-# The two result trees with this layout, and the key prefix each one writes.
+# The question-pool tree and the full-suite tree have this layout; the key prefix each
+# one writes.
 DEFAULT_KEY_PREFIX = "E1"
-APPENDIX_ROOT_NAME = "E1_math500all"
-APPENDIX_KEY_PREFIX = "E1app"
+FULL_SUITE_ROOT_NAME = "E1_math500all"
+FULL_SUITE_KEY_PREFIX = "E1full"
 
 # Said on every row read off a two-alternative cell.
 N2_NOTE = "at two alternatives rho is +1 or -1; mean = 2 x agreement - 1"
@@ -181,7 +152,7 @@ class SummaryBuilder:
     keys it can support.
 
     `key_prefix` renames the leading segment of every key, which is how one
-    result tree writes `E1.*` and its appendix twin writes `E1app.*` off the same
+    result tree writes `E1.*` and the full-suite twin writes `E1full.*` off the same
     code. It is empty by default, meaning no rename, and it only ever replaces
     the builder's own experiment segment, so a builder collecting `E1b.*` cannot
     be redirected by it. `extra` is written at the top level of the document,
@@ -261,8 +232,8 @@ def source_path(results_root: str, *parts: str) -> str:
 
     The root is joined with a cell's sub-path and the whole thing is then put
     through `summary.source_path`, so both aggregation families write the same
-    shape: repository-relative from the last `20_data` segment when there is
-    one (`20_data/results/E1/a2/4b/sweep_n4/buckets.jsonl`), and the path as
+    shape: from the last `results` segment when there is
+    one (`results/E1/a2/4b/sweep_n4/buckets.jsonl`), and the path as
     spelled, with forward slashes, when there is not. Before this the root was
     kept exactly as the caller gave it, which put the operator's own absolute
     path into the summary of every cell aggregated by absolute path.
@@ -323,7 +294,7 @@ def scan_e1_cells(results_root: str, builder: SummaryBuilder) -> Dict[Tuple[str,
                 where = source_path(results_root, wf, model, rule)
                 if rule in RETIRED_RULES:
                     builder.note(
-                        "ignored: %s is retired by the results layout as revised on 2026-09-14; "
+                        "ignored: %s holds a collection this script no longer reads; "
                         "these rows are derived from the sweep cells" % where)
                     continue
                 n = None
@@ -347,8 +318,8 @@ class _CellStore:
     """Loads each cell once and keeps its buckets and its reliability result.
 
     A cell is cached per (path, min_cands): the two-alternative cells are read
-    with the relaxed alternative count, every other cell with the one fixed in
-    the analysis plan, and a tree could in principle be asked for both.
+    with the relaxed alternative count, every other cell with `MIN_CANDS`, and a
+    tree could in principle be asked for both.
     """
 
     def __init__(self, min_cands: int = MIN_CANDS, n_boot: int = N_BOOT,
@@ -405,17 +376,17 @@ def _add_cell_block(builder: SummaryBuilder, prefix: str, cell: sh.CellResult,
 def key_prefix_refusal(results_root: str, key_prefix: str) -> Optional[str]:
     """Why this tree must not be aggregated under this key prefix, or None.
 
-    One refusal so far, and it is the collision the two trees make: the appendix
+    One refusal so far, and it is the collision the two trees make: the full-suite
     tree `E1_math500all` under the default prefix would write exactly the key
     names of the question-pool tree, so the second run to finish would look like
     the first. The check is on the last segment of the results root, which is the
     tree's name.
     """
     name = os.path.basename(str(results_root).replace("\\", "/").rstrip("/"))
-    if name == APPENDIX_ROOT_NAME and key_prefix == DEFAULT_KEY_PREFIX:
-        return ("the results root is the appendix tree %s, whose keys must not collide with the "
-                "question-pool tree: pass --key_prefix %s" % (APPENDIX_ROOT_NAME,
-                                                              APPENDIX_KEY_PREFIX))
+    if name == FULL_SUITE_ROOT_NAME and key_prefix == DEFAULT_KEY_PREFIX:
+        return ("the results root is the full-suite tree %s, whose keys must not collide with the "
+                "question-pool tree: pass --key_prefix %s" % (FULL_SUITE_ROOT_NAME,
+                                                              FULL_SUITE_KEY_PREFIX))
     return None
 
 
@@ -425,9 +396,8 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
     """Compute every E1 key the collected cells support.
 
     `key_prefix` is the leading segment of the keys written, `E1` for the
-    question-pool tree and `E1app` for the appendix tree. It is recorded in the
-    summary together with the results root, both in the shape the results layout
-    fixes.
+    question-pool tree and `E1full` for the full-suite tree. It is recorded in the
+    summary together with the results root.
     """
     refusal = key_prefix_refusal(results_root, key_prefix)
     if refusal is not None:
@@ -451,7 +421,7 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
         The derived rows carry these already through `_add_cell_block`. The sweep
         rows need them too, because the exclusion rate moves with n: a reliability
         read on a tenth of the pool is a different claim from one read on most of
-        it, and the appendix reports the pair next to every cell.
+        it.
         """
         builder.add(prefix + ".n_groups", cell.n_groups, n=cell.n_groups, source=source,
                     note=excluded_note(cell))
@@ -521,34 +491,7 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
             _add_cell_block(builder, "E1.fixed_b8.%s.%s" % (wf, model), cell,
                             rel_path(wf, model, n), head, N2_NOTE if two else "")
 
-    # 4. the branching-8 minus branching-3 difference, paired by question
-    deltas: Dict[Tuple[str, str], sh.DeltaResult] = {}
-    for wf in WORKFLOWS:
-        for model in MODELS:
-            hi, lo = cells.get((wf, model, 8)), cells.get((wf, model, 3))
-            if hi is None or lo is None:
-                if hi is not None or lo is not None:
-                    builder.note("skip %s: only one of the branching-8 and branching-3 cells "
-                                 "was collected"
-                                 % builder.key("E1.sweep_n.%s.%s.delta_n8_n3{,_ci_lo}"
-                                               % (wf, model)))
-                continue
-            delta = sh.paired_cell_delta(store.buckets(hi), store.buckets(lo),
-                                         n_boot=N_BOOT, seed=SEED, min_cands=MIN_CANDS)
-            if delta.delta is None:
-                builder.note("skip %s: no question is usable on both sides"
-                             % builder.key("E1.sweep_n.%s.%s.delta_n8_n3" % (wf, model)))
-                continue
-            deltas[(wf, model)] = delta
-            src = [rel_path(wf, model, 8), rel_path(wf, model, 3)]
-            note = "paired over %d questions present and usable in both cells" % delta.n_pairs
-            builder.add("E1.sweep_n.%s.%s.delta_n8_n3" % (wf, model), delta.delta,
-                        n=delta.n_pairs, source=src, note=note)
-            builder.add("E1.sweep_n.%s.%s.delta_n8_n3_ci_lo" % (wf, model), delta.ci_lo,
-                        n=delta.n_pairs, source=src,
-                        note=note + "; percentile bootstrap over questions, B=%d" % N_BOOT)
-
-    # 5. spread of the per-decision rule over the six workflows on Qwen3-4B
+    # 4. spread of the per-decision rule over the six workflows on Qwen3-4B
     have = [wf for wf in PD_WORKFLOWS
             if (wf, "4b", PD_SOURCE_N) in cells
             and store.cell(cells[(wf, "4b", PD_SOURCE_N)]).n_groups > 0]
@@ -572,28 +515,7 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
         builder.note("skip %s: %d of the six workflows have a usable branching-4 cell"
                      % (builder.key("E1.per_decision_n4.4b.rel_{min,max,range}"), len(have)))
 
-    # 6. the binding workflow of the branching criterion on Qwen3-4B
-    have_delta = [wf for wf in PD_WORKFLOWS if (wf, "4b") in deltas]
-    if len(have_delta) == len(PD_WORKFLOWS):
-        worst = min(sorted(have_delta), key=lambda wf: deltas[(wf, "4b")].delta)
-        src = [rel_path(wf, "4b", n) for wf in have_delta for n in (8, 3)]
-        note = "smallest rise over the six workflows; the binding workflow is the " \
-               "directory %s" % worst
-        builder.add("E1.sweep_n.4b.delta_n8_n3_min", deltas[(worst, "4b")].delta,
-                    n=len(have_delta), source=src, note=note)
-        builder.add("E1.sweep_n.4b.delta_n8_n3_min_ci_lo", deltas[(worst, "4b")].ci_lo,
-                    n=len(have_delta), source=src,
-                    note=note + "; the interval is that workflow's own")
-        builder.add("E1.sweep_n.4b.delta_n8_n3_min_arm", ARM_DISPLAY_NAMES[worst],
-                    n=len(have_delta), source=src,
-                    note=note + "; printed name of the directory %s" % worst)
-    else:
-        builder.note("skip %s: %d of the six workflows have both branching-8 and "
-                     "branching-3 cells"
-                     % (builder.key("E1.sweep_n.4b.delta_n8_n3_min{,_ci_lo,_arm}"),
-                        len(have_delta)))
-
-    # 7. the noise ratio of each sweep cell, read off that cell's own halves
+    # 5. the noise ratio of each sweep cell, read off that cell's own halves
     noise: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
     for (wf, model, n) in sorted(cells):
         two = (n == 2)
@@ -614,10 +536,9 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
                 % (rep["replays_per_half"], n, rep["replays_per_half"],
                    rep["n_groups"], rep["n_total"], rep["excluded_pct"]))
         if rep["n_flat_half"]:
-            # The one clause this reading does not take from the reliability path
-            # (revision 19(h) of the preregistration, 2026-09-15): a flat half is
-            # kept here, and the reading the reliability pool would give rides
-            # along as a sensitivity rather than as a key of its own.
+            # The one clause this reading does not take from the reliability path:
+            # a flat half is kept here, and the reading the reliability pool would
+            # give rides along as a sensitivity rather than as a key of its own.
             note += ("; %d group(s) came back with a flat half and are kept, which the "
                      "correlation cannot do and this reading can" % rep["n_flat_half"])
             if rep["ratio_flat_dropped"] is not None:
@@ -632,22 +553,35 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
             builder.add(base + tail, value, n=rep["n_groups"], source=src,
                         note="percentile bootstrap over groups, B=%d" % N_BOOT)
 
-    # 8. the three cross-cell readings of that ratio (revision 19, criteria a' and b')
+    # 6. the cross-cell readings of that ratio
     band_lo, band_hi = nl.RATIO_BAND
     if noise:
         scanned = sorted(noise)
         values = [noise[k]["ratio"] for k in scanned]
         src_all = [rel_path(wf, model, n) for (wf, model, n) in scanned]
         models_read = ", ".join(sorted({model for (_, model, _) in scanned}))
-        # Pooled across substrates on purpose (the maintainers' decision of
-        # 2026-09-15): the law is not a statement about one base model, and the
-        # more cells the correlation has the more it can say. The band test of
-        # criterion b' is the one reading tied to a substrate, because it compares
-        # the six workflows at one branching.
+        # Pooled across substrates on purpose: the law is not a statement about one
+        # base model, and the more cells the correlation has the more it can say.
+        # The range over the Qwen3-4B cells and the band test at branching 4 are
+        # tied to one substrate, because they compare the six workflows on it.
+        on_4b = [k for k in scanned if k[1] == "4b"]
+        if on_4b:
+            low = min(on_4b, key=lambda k: noise[k]["ratio"])
+            high = max(on_4b, key=lambda k: noise[k]["ratio"])
+            src_4b = [rel_path(wf, model, n) for (wf, model, n) in on_4b]
+            for tail, word, cell in (("min", "smallest", low), ("max", "largest", high)):
+                builder.add("E1.noise_ratio.4b.%s" % tail, noise[cell]["ratio"], n=len(on_4b),
+                            source=src_4b,
+                            note="%s ratio over the %d Qwen3-4B cell(s) that carry one; "
+                                 "attained at %s, branching %d"
+                                 % (word, len(on_4b), cell[0], cell[2]))
+        else:
+            builder.note("skip %s: no Qwen3-4B cell carries a ratio"
+                         % builder.key("E1.noise_ratio.4b.{min,max}"))
         builder.add("E1.noise_ratio.median", nl.ratio_median(values), n=len(values),
                     source=src_all,
                     note="median over the %d scan cell(s) that carry a ratio, pooled across "
-                         "substrates (model(s) %s); the preregistered band is [%.2f, %.2f]"
+                         "substrates (model(s) %s); the band is [%.2f, %.2f]"
                          % (len(values), models_read, band_lo, band_hi))
         vs_n = nl.ratio_vs_n([(n, noise[(wf, model, n)]["ratio"])
                               for (wf, model, n) in scanned], n_boot=N_BOOT, seed=SEED)
@@ -672,26 +606,22 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
                      % (builder.key("E1.noise_ratio.median"),
                         builder.key("E1.noise_ratio.vs_n_rho")))
 
-    # The verdict of criterion b', printed and not written: `summary.key_refusal`
-    # refuses every key whose unit is "verdict", and filling one is the
-    # maintainers' action. Printed on the question-pool tree alone, which is where
-    # the preregistration decides E1; the appendix tree carries no verdict key to
-    # name here.
+    # The outcome of the band test at branching 4, printed and not written: it is a
+    # reading of six numbers that are keys already. On the question-pool tree alone.
     if builder.key_prefix == DEFAULT_KEY_PREFIX:
         n4 = [(wf, noise[(wf, "4b", PD_SOURCE_N)]["ratio"]) for wf in PD_WORKFLOWS
               if (wf, "4b", PD_SOURCE_N) in noise]
         if len(n4) == len(PD_WORKFLOWS):
             outside = [wf for wf, ratio in n4 if not nl.in_band(ratio)]
             builder.note(
-                "E1.noise_ratio.n4_all_in_band is a verdict key and no script writes it. "
-                "The reading it is decided on, the six workflows at branching 4 on Qwen3-4B: "
+                "noise ratio of the six workflows at branching 4 on Qwen3-4B: "
                 "%s. Inside [%.2f, %.2f]: %d of 6%s."
                 % ("; ".join("%s %.3f" % (wf, ratio) for wf, ratio in n4),
                    band_lo, band_hi, len(n4) - len(outside),
                    ("" if not outside else " (outside: %s)" % ", ".join(outside))))
         else:
-            builder.note("E1.noise_ratio.n4_all_in_band cannot be read yet: %d of the six "
-                         "workflows have a branching-4 ratio on Qwen3-4B" % len(n4))
+            builder.note("the band test at branching 4 needs all six workflows: %d of them "
+                         "have a branching-4 ratio on Qwen3-4B" % len(n4))
 
     builder.note("%s: %d key(s) written, %d refused"
                  % (builder.key_prefix or builder.experiment, len(builder.keys),
@@ -712,8 +642,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = build_parser("E1")
     ap.add_argument("--key_prefix", default=DEFAULT_KEY_PREFIX,
                     help="leading segment of the keys written; %s for the question-pool tree, "
-                         "%s for the appendix tree %s"
-                         % (DEFAULT_KEY_PREFIX, APPENDIX_KEY_PREFIX, APPENDIX_ROOT_NAME))
+                         "%s for the full-suite tree %s"
+                         % (DEFAULT_KEY_PREFIX, FULL_SUITE_KEY_PREFIX, FULL_SUITE_ROOT_NAME))
     args = ap.parse_args(argv)
 
     refusal = key_prefix_refusal(args.results, args.key_prefix)

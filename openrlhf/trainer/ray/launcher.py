@@ -172,20 +172,18 @@ class BaseModelActor(BaseDistributedActor):
             is_batched = False
 
         if is_batched:
-            try:
-                out = func(**kwargs)
-                if out is None:
-                    return [None] * list_length
-                if isinstance(out, (list, tuple)):
-                    if len(out) != list_length:
-                        raise ValueError(
-                            f"Batched method {method_name} returned len={len(out)} but expected {list_length}"
-                        )
-                    return list(out)
-                return [out] * list_length
-            except Exception:
-                # Safe fallback: if batched execution fails for any reason, fall back to per-item calls.
-                pass
+            # An error is raised, not retried per item: a batched `append` that failed halfway has
+            # already put some of the batch into the replay buffer, and a retry would add those twice.
+            out = func(**kwargs)
+            if out is None:
+                return [None] * list_length
+            if isinstance(out, (list, tuple)):
+                if len(out) != list_length:
+                    raise ValueError(
+                        f"Batched method {method_name} returned len={len(out)} but expected {list_length}"
+                    )
+                return list(out)
+            return [out] * list_length
 
         results = []
         for i in tqdm(range(list_length), desc=f"{method_name}", disable=not self.strategy.is_rank_0()):

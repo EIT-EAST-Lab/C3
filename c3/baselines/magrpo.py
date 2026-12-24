@@ -108,7 +108,7 @@ def compute_magrpo(
     eps: float = 1e-8,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Compute MAGRPO advantages/returns (token-level tensors)."""
-    _ = values, gamma, lambd  # API compatibility; not used in MAGRPO route1
+    _ = values, gamma, lambd  # API compatibility; MAGRPO does not use them
 
     if action_mask.dim() != 2:
         raise ValueError(f"action_mask must be [B,T], got shape={tuple(action_mask.shape)}")

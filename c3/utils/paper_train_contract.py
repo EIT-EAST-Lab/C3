@@ -1,7 +1,7 @@
 """The paper training contract: the three training recipes of the paper, by name.
 
 The paper is "The Trace Is the State: Exact Credit Assignment for LLM Agent
-Teams" (arXiv:2603.06859v3). Its hyperparameter tables are the authority for
+Teams" (arXiv:2603.06859). Its hyperparameter tables are the authority for
 every value in this module: Table 5 (the settings all three methods share),
 Table 6 (the settings specific to C3) and the baseline details of Appendix B.2.
 A setting the paper does not state is taken from the configuration of the run
@@ -127,6 +127,7 @@ _SHARED = (
 
 #: The 5-seed run (Tables 2 and 8), on top of _SHARED.
 _FIVE_SEED = (
+    ("--vllm_generate_batch_size", "128", "Table 5, rollout batch size: the problems of one iteration"),
     ("--micro_train_batch_size", "64", "Table 5, micro-batch (5-seed run)"),
     ("--micro_rollout_batch_size", "32", "Table 5, micro-batch (5-seed run)"),
     ("--train_epochs", "5", "Table 5, passes over the training problems (5-seed run)"),
@@ -144,19 +145,20 @@ _FIVE_SEED = (
 
 #: The long-generation run (Table 7), on top of _SHARED.
 _LONG = (
+    ("--vllm_generate_batch_size", "32", "run configuration, the problems of one iteration"),
     ("--micro_train_batch_size", "4", "Table 5, micro-batch (long-generation run)"),
     ("--micro_rollout_batch_size", "8", "Table 5, micro-batch (long-generation run)"),
     ("--train_epochs", "2", "Table 5, passes over the training problems (long-generation run)"),
-    ("--max_samples", "5000", "Table 5, 5,000 problems sampled per pass (long-generation run)"),
+    ("--max_samples", "5000", "Table 5, 5,000 problems per pass (long-generation run)"),
     ("--generate_max_len", "2048", "Table 5, generation limit (long-generation run)"),
     ("--eval_every_ratio", "0.25", "Table 5, eval interval (long-generation run)"),
     ("--eval_n_samples_per_prompt", "4", "run configuration"),
     # Table 7 reports MAGRPO's model at step 250 beside its final model, so the
     # step-250 checkpoint has to outlive the run. The trainer runs
-    # max_steps = floor(5000 / 32) x 2 = 312 global steps here (32 prompts per
-    # step, the trainer's --vllm_generate_batch_size default, with the last
-    # partial batch dropped), and evaluates every round(0.25 x 312) = 78 steps,
-    # each evaluation followed by a checkpoint. A save every 250 steps writes
+    # max_steps = floor(5000 / 32) x 2 = 312 global steps here (32 problems per
+    # step, the last partial batch dropped), and evaluates every
+    # round(0.25 x 312) = 78 steps, each evaluation followed by a checkpoint. A
+    # save every 250 steps writes
     # global_step250 and nothing else (500 > 312); after it comes one more
     # checkpoint, at the evaluation of step 312, and none at the end of training
     # because 312 is a multiple of 78. The trainer deletes the oldest checkpoint
@@ -171,10 +173,12 @@ _LONG = (
 # -----------------------------------------------------------------------------
 
 #: Table 6, the C3 credit: the reward-only variant with the leave-one-out
-#: baseline, no critic.
+#: baseline, no critic. The credit is standardized within each question, across
+#: roles, as MAGRPO's advantages are (Appendix B.2 of the ICLR 2027 version).
 _C3 = (
     ("--c3_credit_variant", "reward_only", "Table 6, credit variant"),
     ("--c3_baseline_mode", "loo", "Table 6, baseline mode"),
+    ("--c3_adv_norm_scope", "question", "Appendix B.2, standardized within each question"),
 )
 
 #: Table 6: one Reasoner group of n = 2 alternatives, each continued by an Actor
@@ -190,11 +194,13 @@ _MAPPO = (
     ("--critic_pretrain", "jhu-clsp/mmBERT-base", "Appendix B.2, mmBERT-base, a separate model"),
     ("--critic_learning_rate", "5e-5", "Table 5, learning rate (critic, MAPPO only)"),
     ("--mappo_normalize_scope", "global", "Appendix B.2"),
+    ("--mappo_token_normalize", None, "Appendix B.2, divided by the token count of the message"),
     ("--mappo_state_max_len", "2560", "Appendix B.2"),
     ("--critic_warmup_steps", "64", "Appendix B.2, critic warmup of 64 steps"),
 )
 
-#: Appendix B.2: the group-relative advantage of MAGRPO.
+#: Appendix B.2: the group-relative advantage of MAGRPO, assigned to every token
+#: of a message with no division by the message length.
 _MAGRPO = (
     ("--magrpo_baseline", "group_mean", "Appendix B.2"),
     ("--magrpo_adv_unit", "joint_action", "Appendix B.2"),
@@ -202,7 +208,6 @@ _MAGRPO = (
 
 #: Per-method settings of the 5-seed run that the paper does not state.
 _MAPPO_FIVE_SEED = (("--critic_train_steps_per_iter", "1", "run configuration"),)
-_MAGRPO_FIVE_SEED = (("--magrpo_token_normalize", None, "run configuration"),)
 #: The C3 advantage is computed by the multi-agent path of the experience maker,
 #: which does not read this flag; with reward_only no critic is built either way.
 _C3_FIVE_SEED = (("--advantage_estimator", "reinforce", "run configuration"),)
@@ -258,7 +263,7 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             {
                 "C3": _C3 + _C3_FANOUT_2A + _C3_FIVE_SEED,
                 "MAPPO": _MAPPO + _MAPPO_FIVE_SEED,
-                "MAGRPO": _MAGRPO + _MAGRPO_FIVE_SEED,
+                "MAGRPO": _MAGRPO,
             },
         ),
         "long": _recipe(
@@ -285,7 +290,7 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             {
                 "C3": _C3 + _C3_FANOUT_3A + _C3_FIVE_SEED,
                 "MAPPO": _MAPPO + _MAPPO_FIVE_SEED,
-                "MAGRPO": _MAGRPO + _MAGRPO_FIVE_SEED,
+                "MAGRPO": _MAGRPO,
             },
         ),
     }

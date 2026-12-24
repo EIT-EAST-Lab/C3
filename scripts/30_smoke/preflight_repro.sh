@@ -3,8 +3,8 @@ set -euo pipefail
 
 # scripts/30_smoke/preflight_repro.sh
 #
-# One-command preflight for public-release readiness.
-# This is intentionally "fast-fail + explicit diagnostics", not long-running training.
+# One command for the pre-release audit, the strict data check and one smoke test. No training.
+# The data check downloads and prepares every dataset under data/ unless --skip_data_strict 1.
 
 _usage() {
   cat <<'USAGE'
@@ -14,7 +14,8 @@ Usage:
 Options:
   --out_dir DIR            Output report directory (default: artifacts/preflight)
   --task math|code         Smoke task (default: math)
-  --skip_data_strict 0|1   Skip strict data verification (default: 0)
+  --skip_data_strict 0|1   Skip the strict data check (default: 0). The check downloads every
+                           dataset into data/; pass 1 to stay offline
   --python PY              Python executable (default: python)
   -h, --help               Show help
 USAGE
@@ -73,7 +74,7 @@ find . -type d -name "__pycache__" -prune -exec rm -rf {} + >/dev/null 2>&1 || t
 find . -type f -name "*.py[co]" -delete >/dev/null 2>&1 || true
 
 _run_audit_with_generated_dirs_shelved_if_needed() {
-  local generated_dirs=("data" "artifacts" "ckpt" "runs" "wandb" "models")
+  local generated_dirs=("data" "artifacts" "results" "ckpt" "runs" "wandb" "models")
   local moved_dirs=()
 
   for rel_dir in "${generated_dirs[@]}"; do

@@ -1,10 +1,10 @@
-# tests/unit/test_rebuild_bias_coupling.py
-"""The influence estimator, the E3a bias map and the E5 coupling.
+# tests/unit/test_rebuild_bias_map.py
+"""The influence estimator and the E3a bias map.
 
 Every fixture is synthetic and hand computable; nothing here reads real data.
 Run with the light local environment:
 
-    python -m pytest tests/unit/test_rebuild_bias_coupling.py -q
+    python -m pytest tests/unit/test_rebuild_bias_map.py -q
 """
 
 from __future__ import annotations
@@ -17,16 +17,14 @@ import os
 import pytest
 
 from c3.analysis.rebuild import bias_map as bm
-from c3.analysis.rebuild import coupling as cp
 from c3.analysis.rebuild import influence as inf
-from c3.analysis.rebuild import aggregate_e3a, aggregate_e5
+from c3.analysis.rebuild import aggregate_e3a
 
 LN3 = math.log(3.0)
 LN4 = math.log(4.0)
 
-# The E3a and E5 key names this work package writes. The list is the spelling
-# snapshot the synthetic manifest is built from; test_key_names_are_the_spec_set
-# checks that the modules emit exactly these.
+# The E3a key names. The list is the spelling the synthetic manifest is built from;
+# test_key_names_are_the_ones_listed_here checks that the module emits exactly these.
 E3A_KEYS = [
     "E3a.n_points",
     "E3a.bias.mean",
@@ -58,31 +56,10 @@ E3A_EXTRA_KEYS = [
     "E3a.strata.high_infl_nodiff.iqr_hi",
     "E3a.strata.high_infl_nodiff.zero_n",
 ]
-E5_KEYS = [
-    "E5.n_questions",
-    "E5.rel.sft",
-    "E5.rel.c3",
-    "E5.rel.diff_p",
-    "E5.influence.sft",
-    "E5.influence.c3",
-    "E5.influence.diff",
-    "E5.influence.ci_lo",
-    "E5.influence.ci_hi",
-    "E5.influence.p",
-    "E5.correction.sft",
-    "E5.correction.c3",
-    "E5.correction.diff",
-    "E5.correction.ci_lo",
-    "E5.correction.ci_hi",
-    "E5.correction.p",
-    "E5.correction.n_upstream_wrong.sft",
-    "E5.correction.n_upstream_wrong.c3",
-]
 UNITS = {
     "E3a.n_points": "points", "E3a.bias.mean": "return", "E3a.bias.p": "p",
     "E3a.strata.mw_p": "p", "E3a.cutoffs.max_mw_p": "p", "E3a.null_forms.paired_p": "p",
     "E3a.concentration_factor": "ratio", "E3a.influence.mean_nats": "nats",
-    "E5.rel.diff_p": "p", "E5.influence.p": "p", "E5.correction.p": "p",
 }
 
 
@@ -143,32 +120,6 @@ def e3a_buckets(per_stratum=4):
         out.append(make_bucket("C%d" % i,
                                [[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]],
                                shared, meta=meta))
-    return out
-
-
-#: Returns patterns whose even and odd halves agree (rho = 1) and disagree
-#: (rho = 0.5); both are used unchanged in the two E5 arms.
-REL_ONE = [[0, 0, 0, 0], [1, 1, 0, 0], [1, 1, 1, 1], [0, 0, 1, 1]]
-REL_HALF = [[1, 0, 0, 0], [0, 1, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0]]
-
-
-def e5_arm(kind, n_questions=10):
-    """One E5 arm. 'sft' has high influence and a low correction rate, 'c3' the
-    reverse, with the returns (and therefore the reliability) identical."""
-    out = []
-    for i in range(n_questions):
-        rets = REL_ONE if i % 2 == 0 else REL_HALF
-        if kind == "sft":
-            actions = [boxed("W"), boxed("W"), boxed("G"), boxed("G")]
-            nexts = [[boxed("S%d" % j)] * 4 for j in range(4)]
-            if i % 2 == 1:
-                nexts[0] = [boxed("G")] + [boxed("S0")] * 3
-        else:
-            actions = [boxed("W"), boxed("G"), boxed("G"), boxed("G")]
-            one = [boxed("G")] * 4 if i % 2 == 0 else [boxed("G")] * 3 + [boxed("W")]
-            nexts = [list(one) for _ in range(4)]
-        out.append(make_bucket("q%d" % i, rets, nexts, actions=actions,
-                               meta={"workflow": "a2", "model": "4b"}))
     return out
 
 
@@ -287,8 +238,7 @@ def test_answer_symbol_maps_none_and_blank_to_no_answer():
 
 
 # -----------------------------------------------------------------------------
-# 2b. math_extractor, the extractor the aggregation runs (2026-09-15, narrowed
-#     to explicit answers the same day)
+# 2b. math_extractor, the extractor the aggregation runs
 #
 # It is the repository's own parser (`c3.envs.math.parsing.parse_math_answer`),
 # restricted to the methods that mean the output STATED an answer, followed by
@@ -334,7 +284,7 @@ def test_math_extractor_reads_an_anchored_answer():
 
 
 def test_math_extractor_calls_the_prose_fallback_no_answer():
-    """The maintainers' decision of 2026-09-15: only a STATED answer counts.
+    """Only a STATED answer counts.
 
     The repository parser has no "unparseable" verdict; its last resort is the
     last non-empty line, method `last_line`, which is a sentence of the working.
@@ -362,9 +312,8 @@ def test_math_extractor_accepts_exactly_the_three_methods_the_decision_names():
 
     `anchor_inline` is one of them: the parser reaches it when the anchor sits on
     the last non-empty line but not on the last line of the string, which is what
-    a trailing blank line does. Whether that fourth method should join the three
-    is the maintainers' call; this pins what the code does today so the choice is
-    visible rather than silent.
+    a trailing blank line does. This pins what the code does with that fourth
+    method, so the choice is visible rather than silent.
     """
     from c3.envs.math.parsing import parse_math_answer
 
@@ -438,7 +387,7 @@ def test_decision_points_carry_the_hand_computed_quantities(e3a_report):
         assert p["influence"] == pytest.approx(high_infl, abs=1e-12)
     for p in points[8:]:
         assert p["influence"] == 0.0
-    # red-team R1: the injected arm does not collapse the first four points
+    # the injected arm does not collapse the first four points
     assert [p["baseline_level"] for p in points[:4]] == [0.5] * 4
 
 
@@ -464,7 +413,7 @@ def test_bias_map_keys_match_the_hand_computation(e3a_report):
     assert value["E3a.bias.mean"] == pytest.approx(1.0 / 3.0, abs=1e-12)
     # 4 x 0, 4 x 0.75, 4 x 0.25 against zero: t = 3.5456 on 11 degrees of freedom.
     # p is 0.0046, which the middle tier of the p-value convention prints as
-    # "< 0.01" (the maintainers' decision; two decimals would read as "p equals zero").
+    # "< 0.01" (two decimals would read as "p equals zero").
     assert value["E3a.bias.p"] == "< 0.01"
     assert report["bias"]["p"] == pytest.approx(0.0045872026, abs=1e-9)
 
@@ -491,8 +440,8 @@ def test_bias_map_keys_match_the_hand_computation(e3a_report):
     assert value["E3a.cutoffs.max_mw_p"] == "= 0.01"
     assert value["E3a.null_forms.paired_p"] == "= 1.00"
     assert set(value) == set(E3A_KEYS)
-    # red-team R1 has no key of its own, so it must be readable in the note
-    assert "R1 null arm return: mean 0.1667" in keys["E3a.bias.mean"]["note"]
+    # the level of the null arm has no key of its own, so it must be readable in the note
+    assert "null arm return: mean 0.1667" in keys["E3a.bias.mean"]["note"]
 
 
 def test_identical_null_forms_give_a_paired_p_of_one(e3a_report):
@@ -519,7 +468,7 @@ def test_median_split_keeps_the_tied_points_on_the_high_side(e3a_report):
 
     With the default rule (at or above the threshold) they all land in the high
     half, which is what makes the 4 / 4 / 4 design of this fixture work. The
-    strict rule empties it; the parameter exists so the maintainers can see both.
+    strict rule empties it; the parameter exists so both can be read.
     """
     points, _ = e3a_report
     strict = bm.bias_map_report(points, high_side="gt")
@@ -575,12 +524,12 @@ def test_extra_strata_keys_are_opt_in(e3a_report):
 
 
 # -----------------------------------------------------------------------------
-# 3b. the degenerate-split warning (2026-09-15)
+# 3b. the degenerate-split warning
 #
 # The first real E3a cell put 148 of 150 points on the high side of the median
 # influence, leaving a low stratum of two. That is a reporting problem, not a
-# rule problem: the split is fixed in the analysis plan and nothing here moves
-# it. What is pinned below is that the summary says so out loud.
+# rule problem: nothing here moves the split. What is pinned below is that the
+# summary says so out loud.
 # -----------------------------------------------------------------------------
 
 
@@ -651,128 +600,13 @@ def test_the_warning_does_not_move_the_split_or_drop_a_key():
 
 
 # -----------------------------------------------------------------------------
-# 4. the E5 coupling contrast
-# -----------------------------------------------------------------------------
-
-
-def test_splithalf_evenodd_hand_values_and_exclusions():
-    one = make_bucket("q", REL_ONE, [[""] * 4] * 4)
-    half = make_bucket("q", REL_HALF, [[""] * 4] * 4)
-    assert cp._splithalf_evenodd(one) == pytest.approx(1.0, abs=1e-12)
-    assert cp._splithalf_evenodd(half) == pytest.approx(0.5, abs=1e-12)
-    too_few = make_bucket("q", [[1, 0], [0, 1]], [[""] * 2] * 2)
-    assert cp._splithalf_evenodd(too_few) is None
-    too_short = make_bucket("q", [[1], [0], [1]], [[""]] * 3)
-    assert cp._splithalf_evenodd(too_short) is None
-    flat = make_bucket("q", [[1, 1], [1, 1], [1, 1]], [[""] * 2] * 3)
-    assert cp._splithalf_evenodd(flat) is None
-
-
-def test_coupling_directions_and_wrong_upstream_counts():
-    gold = {"q%d" % i: "G" for i in range(10)}
-
-    def is_correct(symbol, qid):
-        return symbol == gold.get(qid)
-
-    sft, _ = cp.arm_scan(e5_arm("sft"), inf.boxed_extractor, is_correct)
-    c3, _ = cp.arm_scan(e5_arm("c3"), inf.boxed_extractor, is_correct)
-    report = cp.coupling_report(sft, c3)
-
-    assert report["n_questions"] == 10
-    # reliability: identical returns in both arms, five buckets at 1.0 and five
-    # at 0.5, so the means agree and the paired difference is exactly zero.
-    assert report["rel"]["mean_a"] == pytest.approx(0.75, abs=1e-12)
-    assert report["rel"]["mean_b"] == pytest.approx(0.75, abs=1e-12)
-    assert report["rel"]["diff"] == 0.0
-    assert report["rel"]["p"] == 1.0
-
-    # influence falls: distinct downstream answers per alternative under sft,
-    # one shared answer distribution under c3.
-    assert report["influence"]["mean_a"] == pytest.approx(LN4 + 3.0 / 32.0, abs=1e-9)
-    assert report["influence"]["mean_b"] == pytest.approx(0.5 * 0.0 + 0.5 * -0.09375, abs=1e-12)
-    assert report["influence"]["diff"] < 0
-    assert report["influence"]["ci_hi"] < 0
-    assert report["influence"]["p"] < 0.001
-
-    # correction rises: 0 and 0.125 under sft against 1.0 and 0.75 under c3.
-    assert report["correction"]["mean_a"] == pytest.approx(0.0625, abs=1e-12)
-    assert report["correction"]["mean_b"] == pytest.approx(0.875, abs=1e-12)
-    assert report["correction"]["diff"] == pytest.approx(0.8125, abs=1e-12)
-    assert report["correction"]["ci_lo"] == pytest.approx(0.8125 - 2.262157 * 0.0625, abs=1e-5)
-    assert report["correction"]["ci_hi"] == pytest.approx(0.8125 + 2.262157 * 0.0625, abs=1e-5)
-    assert report["correction"]["ci_lo"] > 0
-    assert report["correction"]["p"] < 0.001
-
-    # counted per alternative: two wrong upstream messages per bucket under sft,
-    # one under c3, over ten buckets.
-    assert report["correction"]["n_upstream_wrong_a"] == 20
-    assert report["correction"]["n_upstream_wrong_b"] == 10
-    assert report["correction"]["n_excluded"] == 0
-
-
-def test_influence_is_reported_below_zero_when_the_correction_bites():
-    gold = {"q1": "G"}
-
-    def is_correct(symbol, qid):
-        return symbol == gold.get(qid)
-
-    arm, _ = cp.arm_scan([e5_arm("c3")[1]], inf.boxed_extractor, is_correct)
-    assert arm["q1"]["influence"] == pytest.approx(-0.09375, abs=1e-12)
-
-
-def test_identical_arms_show_no_significant_difference_anywhere():
-    gold = {"q%d" % i: "G" for i in range(10)}
-
-    def is_correct(symbol, qid):
-        return symbol == gold.get(qid)
-
-    arm, _ = cp.arm_scan(e5_arm("sft"), inf.boxed_extractor, is_correct)
-    report = cp.coupling_report(arm, arm)
-    for name in ("rel", "influence", "correction"):
-        assert report[name]["diff"] == 0.0
-        assert report[name]["p"] == 1.0
-        assert report[name]["wilcoxon_p"] == 1.0
-        assert report[name]["ci_lo"] == 0.0 and report[name]["ci_hi"] == 0.0
-    keys = cp.e5_key_values(report)
-    assert keys["E5.rel.diff_p"]["value"] == "= 1.00"
-    assert keys["E5.influence.p"]["value"] == "= 1.00"
-    assert keys["E5.correction.p"]["value"] == "= 1.00"
-    assert set(keys) == set(E5_KEYS)
-
-
-def test_correction_is_undefined_without_a_wrong_upstream_alternative():
-    def always_right(symbol, qid):
-        return True
-
-    b = e5_arm("sft", n_questions=1)[0]
-    rate, n_wrong, trials = cp.bucket_correction(b, inf.boxed_extractor, always_right)
-    assert math.isnan(rate) and n_wrong == 0 and trials == 0
-
-    def gold_only(symbol, qid):
-        return symbol == "G"
-
-    mixed, _ = cp.arm_scan(e5_arm("sft", n_questions=2), inf.boxed_extractor, gold_only)
-    clean, _ = cp.arm_scan(e5_arm("sft", n_questions=2), inf.boxed_extractor, always_right)
-    report = cp.coupling_report(clean, mixed)
-    assert report["n_questions"] == 2
-    assert report["correction"]["n"] == 0        # no question defined on both sides
-    assert report["correction"]["n_excluded"] == 2
-    keys = cp.e5_key_values(report)
-    assert "E5.correction.sft" not in keys       # nan is dropped, never written as null
-    # the wrong-alternative counts are integers, so only the zero pair count
-    # keeps them out
-    assert "E5.correction.n_upstream_wrong.sft" not in keys
-    assert keys["E5.n_questions"]["value"] == 2
-
-
-# -----------------------------------------------------------------------------
-# 5. the two command line aggregations
+# 4. the command line aggregation
 # -----------------------------------------------------------------------------
 
 
 def test_format_p_branches():
-    """The three tiers of the maintainers' decision (analysis plan revision 13),
-    with both boundaries: 0.001 belongs to the middle tier and 0.01 to the last."""
+    """The three tiers, with both boundaries: 0.001 belongs to the middle tier and
+    0.01 to the last."""
     assert inf.format_p(0.0) == "< 0.001"
     assert inf.format_p(0.0005) == "< 0.001"
     assert inf.format_p(0.0009999) == "< 0.001"
@@ -787,13 +621,7 @@ def test_format_p_branches():
 
 
 def test_a_p_value_string_carries_no_latex_control_character():
-    """The value goes through the paper's macro generator, which refuses them.
-
-    `10_paper/04_rebuild/_tools/gen_results_macros.py` escapes a dollar sign and
-    rejects a backslash or a brace, so the math fragment this used to produce
-    stopped the generator the first time a real p value reached it. Typography
-    is the .tex file's job.
-    """
+    """The value is typeset by the paper's sources, and typography is their job."""
     for value in (0.0, 0.0005, 0.001, 0.0099, 0.01, 0.3, 1.0):
         text = inf.format_p(value)
         assert text is not None
@@ -801,7 +629,7 @@ def test_a_p_value_string_carries_no_latex_control_character():
 
 
 def test_build_summary_refuses_unknown_and_verdict_keys(tmp_path, capsys):
-    """Contract revision 2: an unknown key and a verdict key are refused, one
+    """An unknown key and a verdict key are refused, one
     line each on stderr, and the document is written without them."""
     manifest_path = tmp_path / "manifest.json"
     manifest = write_manifest(str(manifest_path), E3A_KEYS)
@@ -814,15 +642,15 @@ def test_build_summary_refuses_unknown_and_verdict_keys(tmp_path, capsys):
     assert set(doc["keys"]) == {"E3a.n_points"}
     err = capsys.readouterr().err
     assert "skip E3a.not_a_key: not a manifest key" in err
-    assert "skip E3a.bias_concentration: verdict key" in err
+    assert "skip E3a.bias_concentration: a verdict key" in err
 
 
 def test_aggregate_e3a_cli(tmp_path, capsys):
-    root = tmp_path / "20_data" / "results" / "E3a"
+    root = tmp_path / "results" / "E3a"
     write_jsonl(str(root / "a3" / "4b" / "empty" / "buckets.jsonl"), e3a_buckets())
     write_jsonl(str(root / "a3" / "4b" / "deleted" / "buckets.jsonl"), e3a_buckets())
     manifest_path = tmp_path / "manifest.json"
-    write_manifest(str(manifest_path), E3A_KEYS + E5_KEYS)
+    write_manifest(str(manifest_path), E3A_KEYS)
     out = tmp_path / "E3a_summary.json"
 
     rc = aggregate_e3a.main(["--results", str(root), "--manifest", str(manifest_path),
@@ -831,21 +659,20 @@ def test_aggregate_e3a_cli(tmp_path, capsys):
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert doc["experiment"] == "E3a"
     assert doc["generated_by"]["script"] == "c3/analysis/rebuild/aggregate_e3a.py"
-    assert set(doc["keys"]) <= set(E3A_KEYS + E5_KEYS)
     assert set(doc["keys"]) == set(E3A_KEYS)
     assert doc["keys"]["E3a.n_points"]["value"] == 12
     assert doc["keys"]["E3a.n_points"]["n"] == 12
     assert doc["keys"]["E3a.n_points"]["unit"] == "points"
     assert doc["keys"]["E3a.n_points"]["source"] == [
-        "20_data/results/E3a/a3/4b/empty/buckets.jsonl"]
+        "results/E3a/a3/4b/empty/buckets.jsonl"]
     assert doc["keys"]["E3a.null_forms.paired_p"]["source"] == [
-        "20_data/results/E3a/a3/4b/empty/buckets.jsonl",
-        "20_data/results/E3a/a3/4b/deleted/buckets.jsonl"]
+        "results/E3a/a3/4b/empty/buckets.jsonl",
+        "results/E3a/a3/4b/deleted/buckets.jsonl"]
     assert doc["keys"]["E3a.concentration_factor"]["value"] == pytest.approx(6.0, abs=1e-12)
 
 
 def test_aggregate_e3a_keeps_going_when_the_manifest_lacks_a_key(tmp_path, capsys):
-    """Results layout revision 2: a key the manifest does not define is
+    """A key the manifest does not define is
     refused with one line on stderr, the other keys are still written and the
     command still exits zero."""
     root = tmp_path / "E3a"
@@ -882,10 +709,9 @@ def test_aggregate_e3a_without_the_placeholder_arm(tmp_path, capsys):
 
 
 def test_aggregate_e3a_prefers_the_placeholder_arm(tmp_path, capsys):
-    """`placeholder` is the arm the cell driver writes (results layout
-    revision 3), so it is the one looked for, and finding it says
-    nothing about a legacy name."""
-    root = tmp_path / "20_data" / "results" / "E3a"
+    """`placeholder` is the arm the cell driver writes, so it is the one looked
+    for, and finding it says nothing about a legacy name."""
+    root = tmp_path / "results" / "E3a"
     write_jsonl(str(root / "a3" / "4b" / "empty" / "buckets.jsonl"), e3a_buckets())
     write_jsonl(str(root / "a3" / "4b" / "placeholder" / "buckets.jsonl"), e3a_buckets())
     manifest_path = tmp_path / "manifest.json"
@@ -897,8 +723,8 @@ def test_aggregate_e3a_prefers_the_placeholder_arm(tmp_path, capsys):
     assert rc == 0
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert doc["keys"]["E3a.null_forms.paired_p"]["source"] == [
-        "20_data/results/E3a/a3/4b/empty/buckets.jsonl",
-        "20_data/results/E3a/a3/4b/placeholder/buckets.jsonl"]
+        "results/E3a/a3/4b/empty/buckets.jsonl",
+        "results/E3a/a3/4b/placeholder/buckets.jsonl"]
     err = capsys.readouterr().err
     assert "legacy arm name" not in err
 
@@ -906,7 +732,7 @@ def test_aggregate_e3a_prefers_the_placeholder_arm(tmp_path, capsys):
 def test_aggregate_e3a_reads_the_legacy_arm_name_and_says_so(tmp_path, capsys):
     """A tree written before the rename still aggregates, with one
     line on stderr, because a summary built off a legacy tree is worth noticing."""
-    root = tmp_path / "20_data" / "results" / "E3a"
+    root = tmp_path / "results" / "E3a"
     write_jsonl(str(root / "a3" / "4b" / "empty" / "buckets.jsonl"), e3a_buckets())
     write_jsonl(str(root / "a3" / "4b" / "deleted" / "buckets.jsonl"), e3a_buckets())
     manifest_path = tmp_path / "manifest.json"
@@ -918,7 +744,7 @@ def test_aggregate_e3a_reads_the_legacy_arm_name_and_says_so(tmp_path, capsys):
     assert rc == 0
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert doc["keys"]["E3a.null_forms.paired_p"]["source"][1] == \
-        "20_data/results/E3a/a3/4b/deleted/buckets.jsonl"
+        "results/E3a/a3/4b/deleted/buckets.jsonl"
     assert "using the legacy arm name deleted" in capsys.readouterr().err
 
 
@@ -932,75 +758,8 @@ def test_aggregate_e3a_reports_a_missing_tree(tmp_path, capsys):
     assert "no empty arm" in capsys.readouterr().err
 
 
-def test_aggregate_e5_cli(tmp_path):
-    root = tmp_path / "20_data" / "results" / "E5"
-    write_jsonl(str(root / "sft" / "buckets.jsonl"), e5_arm("sft"))
-    write_jsonl(str(root / "c3_s0" / "buckets.jsonl"), e5_arm("c3"))
-    gold = tmp_path / "gold.jsonl"
-    with open(gold, "w", encoding="utf-8") as fh:
-        for i in range(10):
-            fh.write(json.dumps({"question_id": "q%d" % i, "gold_answer": "G"}) + "\n")
-    manifest_path = tmp_path / "manifest.json"
-    write_manifest(str(manifest_path), E3A_KEYS + E5_KEYS)
-    out = tmp_path / "E5_summary.json"
-
-    rc = aggregate_e5.main(["--results", str(root), "--manifest", str(manifest_path),
-                            "--out", str(out), "--gold", str(gold)])
-    assert rc == 0
-    doc = json.loads(out.read_text(encoding="utf-8"))
-    assert doc["experiment"] == "E5"
-    assert set(doc["keys"]) <= set(E3A_KEYS + E5_KEYS)
-    assert set(doc["keys"]) == set(E5_KEYS)
-    assert doc["keys"]["E5.n_questions"]["value"] == 10
-    assert doc["keys"]["E5.correction.diff"]["value"] == pytest.approx(0.8125, abs=1e-12)
-    assert doc["keys"]["E5.correction.n_upstream_wrong.sft"]["value"] == 20
-    assert doc["keys"]["E5.correction.n_upstream_wrong.c3"]["value"] == 10
-    assert doc["keys"]["E5.influence.diff"]["value"] < 0
-    assert doc["keys"]["E5.influence.p"]["value"] == "< 0.001"
-    assert doc["keys"]["E5.rel.sft"]["source"] == [
-        "20_data/results/E5/sft/buckets.jsonl", "20_data/results/E5/c3_s0/buckets.jsonl"]
-
-
-def test_aggregate_e5_gold_shapes_and_missing_gold(tmp_path, capsys):
-    root = tmp_path / "E5"
-    write_jsonl(str(root / "sft" / "buckets.jsonl"), e5_arm("sft"))
-    write_jsonl(str(root / "c3_s0" / "buckets.jsonl"), e5_arm("c3"))
-    gold = tmp_path / "gold.jsonl"
-    with open(gold, "w", encoding="utf-8") as fh:
-        for i in range(9):  # q9 has no gold answer
-            row = {"question_id": "q%d" % i, "gold": "G"} if i % 2 else {"q%d" % i: "G"}
-            fh.write(json.dumps(row) + "\n")
-    parsed = aggregate_e5.read_gold(str(gold))
-    assert len(parsed) == 9 and parsed["q0"] == "G" and parsed["q1"] == "G"
-
-    manifest_path = tmp_path / "manifest.json"
-    write_manifest(str(manifest_path), E5_KEYS)
-    out = tmp_path / "summary.json"
-    rc = aggregate_e5.main(["--results", str(root), "--manifest", str(manifest_path),
-                            "--out", str(out), "--gold", str(gold)])
-    assert rc == 0
-    doc = json.loads(out.read_text(encoding="utf-8"))
-    assert doc["keys"]["E5.n_questions"]["value"] == 9
-    assert "no gold answer" in doc["keys"]["E5.n_questions"]["note"]
-    assert "dropped for having no gold answer" in capsys.readouterr().err
-
-
-def test_aggregate_e5_rejects_an_unreadable_gold_row(tmp_path, capsys):
-    root = tmp_path / "E5"
-    write_jsonl(str(root / "sft" / "buckets.jsonl"), e5_arm("sft"))
-    write_jsonl(str(root / "c3_s0" / "buckets.jsonl"), e5_arm("c3"))
-    gold = tmp_path / "gold.jsonl"
-    gold.write_text(json.dumps({"qid": "q0", "value": "G"}) + "\n", encoding="utf-8")
-    manifest_path = tmp_path / "manifest.json"
-    write_manifest(str(manifest_path), E5_KEYS)
-    rc = aggregate_e5.main(["--results", str(root), "--manifest", str(manifest_path),
-                            "--out", str(tmp_path / "summary.json"), "--gold", str(gold)])
-    assert rc == 2
-    assert "cannot tell which field" in capsys.readouterr().err
-
-
-def test_key_names_are_the_spec_set(tmp_path):
-    """The two key lists in this file are the spelling the modules emit."""
+def test_key_names_are_the_ones_listed_here():
+    """The two key lists in this file are the spelling the module emits."""
     points, _ = bm.decision_points(e3a_buckets(), inf.boxed_extractor)
     report = bm.bias_map_report(points)
     keys = bm.e3a_key_values(report, null_forms=bm.null_forms_paired(points, points))

@@ -1,13 +1,24 @@
+# Taken from MARFT (https://github.com/jwliao-ai/MARFT, Apache-2.0),
+# marft/envs/math/verify_utils.py, which builds on the answer checker of PRM800K
+# (https://github.com/openai/prm800k, MIT) and on the MATH release of Hendrycks et
+# al. (https://github.com/hendrycks/math, MIT). Modified by the C3 authors: the
+# functions this repository does not use are removed, and strings reach SymPy through
+# `safe_parse`, which does not run them as Python.
+#
+# `grade_answer` keeps MARFT's numeric tolerance: an integer reference is compared with
+# the answer rounded to an integer, and any other number within 4 percent.
+
 import re
-from functools import partial
 from typing import Optional
 import sympy
 from pylatexenc import latex2text
 from sympy.parsing import sympy_parser
 
+from .safe_parse import parse_answer_expr
+
 # sympy might hang -- we don't care about trying to be lenient in these cases
 BAD_SUBSTRINGS = ["^{", "^("]
-BAD_REGEXES = ["\^[0-9]+\^", "\^[0-9][0-9]+"]
+BAD_REGEXES = [r"\^[0-9]+\^", r"\^[0-9][0-9]+"]
 TUPLE_CHARS = "()[]"
 
 def normalize_answer(answer: Optional[str]) -> Optional[str]:
@@ -15,15 +26,13 @@ def normalize_answer(answer: Optional[str]) -> Optional[str]:
         return None
     answer = answer.strip()
     try:
-        m = re.search("^\\\\text\{(?P<text>.+?)\}$", answer)
+        m = re.search(r"^\\text\{(?P<text>.+?)\}$", answer)
         if m is not None:
             answer = m.group("text").strip()
         return _strip_string(answer)
     except Exception:
         return answer
 
-# The rest keeps the original logic; only duplicated imports and stray comment noise were removed.
-# --- What follows matches the original implementation; the core logic is untouched. ---
 def _fix_fracs(string):
     substrs = string.split("\\frac")
     new_str = substrs[0]
@@ -94,7 +103,7 @@ def _strip_string(string):
     string = string.replace("^{\\circ}", "").replace("^\\circ", "")
     string = string.replace("\\$", "")
     string = _remove_right_units(string)
-    string = string.replace("\\%", "").replace("\%", "")
+    string = string.replace("\\%", "")
     string = string.replace(" .", " 0.").replace("{.", "{0.")
     if len(string) == 0:
         return string
@@ -110,9 +119,16 @@ def _strip_string(string):
 
 def _sympy_parse(expr: str):
     py_expr = expr.replace("^", "**")
-    return sympy_parser.parse_expr(
+    return parse_answer_expr(
         py_expr,
-        transformations=(sympy_parser.standard_transformations + (sympy_parser.implicit_multiplication_application,))
+        sympy_parser.standard_transformations + (sympy_parser.implicit_multiplication_application,),
+    )
+
+def _sympify(expr: str):
+    """What `sympy.sympify` makes of a string, without its `eval` of arbitrary Python."""
+    return parse_answer_expr(
+        expr.replace("\n", ""),
+        sympy_parser.standard_transformations + (sympy_parser.convert_xor,),
     )
 
 def _parse_latex(expr: str) -> str:
@@ -148,7 +164,7 @@ def _inject_implicit_mixed_number(step: str):
     return re.compile("([0-9]) +([0-9])").sub("\\1+\\2", step)
 
 def _strip_properly_formatted_commas(expr: str):
-    p1 = re.compile("(\d)(,)(\d\d\d)($|\D)")
+    p1 = re.compile(r"(\d)(,)(\d\d\d)($|\D)")
     while True:
         next_expr = p1.sub("\\1\\3\\4", expr)
         if next_expr == expr: break
@@ -157,15 +173,15 @@ def _strip_properly_formatted_commas(expr: str):
 
 def _normalize(expr: str) -> str:
     if expr is None: return None
-    m = re.search("^\\\\text\{(?P<text>.+?)\}$", expr)
+    m = re.search(r"^\\text\{(?P<text>.+?)\}$", expr)
     if m is not None: expr = m.group("text")
     expr = (expr.replace("\\%", "%").replace("\\$", "$")
                  .replace("$", "").replace("%", "")
                  .replace(" or ", " , ").replace(" and ", " , "))
     expr = expr.replace("million", "*10^6").replace("billion", "*10^9").replace("trillion", "*10^12")
     for unit in ["degree","cm","centimeter","meter","mile","second","minute","hour","day","week","month","year","foot","feet","inch","yard"]:
-        expr = re.sub(f"{unit}(es)?(s)? *(\^[0-9]+)?", "", expr)
-    expr = re.sub(f"\^ *\\\\circ", "", expr)
+        expr = re.sub(unit + r"(es)?(s)? *(\^[0-9]+)?", "", expr)
+    expr = re.sub(r"\^ *\\circ", "", expr)
     if len(expr) > 0 and expr[0] == "{" and expr[-1] == "}": expr = expr[1:-1]
     expr = re.sub(",\\\\! *", "", expr)
     if _is_float(expr) and _is_int(float(expr)): expr = str(int(round(float(expr))))
@@ -195,7 +211,7 @@ def are_equal_under_sympy(ground_truth_normalized: str, given_normalized: str):
         expr = f"({ground_truth_normalized})-({given_normalized})"
         if should_allow_eval(expr):
             simplified = sympy.simplify(_sympy_parse(expr))
-            if abs(simplified) <= 0.04 * sympy.simplify(ground_truth_normalized):
+            if abs(simplified) <= 0.04 * sympy.simplify(_sympify(ground_truth_normalized)):
                 return True
     except:
         pass
@@ -253,26 +269,3 @@ def grade_answer(given_answer: str, ground_truth: str) -> bool:
             if not is_correct: break
 
     return is_correct
-
-def extract_answer(prediction, pattern=r"The final answer is \$([^$]*)\$"):
-    match = re.findall(pattern, prediction)
-    if match:
-        answer = match[0]
-    else:
-        pattern2 = r"\$([^$]*)\$"
-        match2 = re.findall(pattern2, prediction)
-        if match2:
-            answer = match2[0]
-        else:
-            if "answer is" in prediction:
-                answer = prediction.split("answer is")[-1].strip()
-                if len(answer) > 1 and answer[-1] == ".": answer = answer[:-1].strip()
-                if len(answer) > 1 and answer[0] == ":": answer = answer[1:].strip()
-            else:
-                match3 = re.findall(r"-?[0-9]+\.?[0-9]*", prediction)
-                answer = match3[-1] if match3 else ""
-    return answer
-
-def exact_match_score(prediction, ground_truth):
-    prediction = extract_answer(prediction)
-    return grade_answer(prediction, ground_truth)

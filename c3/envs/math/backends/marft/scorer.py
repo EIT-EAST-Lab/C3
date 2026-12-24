@@ -33,6 +33,9 @@ _MAX_EXPR_CHARS = int(os.environ.get("C3_MARFT_MAX_EXPR_CHARS", "4000"))
 _MAX_INT_DIGITS = int(os.environ.get("C3_MARFT_MAX_INT_DIGITS", "300"))
 _MAX_POW_OPS = int(os.environ.get("C3_MARFT_MAX_POW_OPS", "8"))
 _SYM_TIMEOUT_S = float(os.environ.get("C3_MARFT_SYMPY_TIMEOUT_S", "1.5"))
+# `grade_answer` decides most answers, so its limit only stops a hang: it is far above
+# what any answer takes, on a loaded machine too.
+_GRADE_TIMEOUT_S = float(os.environ.get("C3_MARFT_GRADE_TIMEOUT_S", "20"))
 _FAIL_LOG_BUDGET = int(os.environ.get("C3_MARFT_FAIL_LOG_BUDGET", "20"))
 
 # ---------------------------------------------------------------------
@@ -58,8 +61,12 @@ class _SympyGuard(Exception):
 
 @contextmanager
 def _time_limit(seconds: float):
-    """Best-effort wall-clock timeout using SIGALRM (Linux main-thread only)."""
-    if seconds <= 0:
+    """Wall-clock timeout using SIGALRM. No limit off the main thread or without SIGALRM.
+
+    `safe_parse` bounds the size of an answer before SymPy sees it, on every thread
+    and platform; this limit is for what simplification does with it afterwards.
+    """
+    if seconds <= 0 or not hasattr(signal, "SIGALRM"):
         yield
         return
     if threading.current_thread() is not threading.main_thread():
@@ -186,9 +193,10 @@ def _try_sympy_equiv(pred: str, gold: str) -> Tuple[bool, str]:
         from sympy.parsing.sympy_parser import (  # type: ignore
             convert_xor,
             implicit_multiplication_application,
-            parse_expr,
             standard_transformations,
         )
+
+        from .safe_parse import parse_answer_expr
     except Exception as e:
         return False, f"sympy_unavailable: {type(e).__name__}: {e}"
 
@@ -198,11 +206,7 @@ def _try_sympy_equiv(pred: str, gold: str) -> Tuple[bool, str]:
         # Avoid catastrophic eager eval during parsing (e.g., 2**99999999).
         expr = ("" if expr is None else str(expr)).strip()
         _guard_expr_str(expr)
-        try:
-            return parse_expr(expr, transformations=transformations, evaluate=False)
-        except TypeError:
-            # Older sympy may not support evaluate=.
-            return parse_expr(expr, transformations=transformations)
+        return parse_answer_expr(expr, transformations, evaluate=False)
 
     def _is_const_nonzero(x) -> bool:
         try:
@@ -329,18 +333,6 @@ def _try_sympy_equiv(pred: str, gold: str) -> Tuple[bool, str]:
 # Public entrypoint
 # ---------------------------------------------------------------------
 
-def _maybe_extract_with_qwen(pred: str, *, data_name: str = "math") -> str:
-    try:
-        from .parse_utils_qwen import extract_answer as _extract  # type: ignore
-    except Exception:
-        return ""
-    try:
-        # MATH-style tasks disable last-number extraction by default (symbolic answers dominate).
-        return str(_extract(pred or "", data_name, use_last_number=False) or "").strip()
-    except Exception:
-        return ""
-
-
 def _strip_obvious_noise(s: str) -> str:
     s = "" if s is None else str(s)
     s = s.replace("<|im_start|>", "").replace("<|im_end|>", "")
@@ -379,20 +371,11 @@ def score_math_marft(
         info.update({"match": False, "reason": "empty_extracted_pred_or_label"})
         return 0.0, info
 
-    # Prefer the mature extractor when the output contains a boxed or clearly templated answer.
-    pred_qwen = _maybe_extract_with_qwen(prediction or "", data_name="math")
-    gold_qwen = _maybe_extract_with_qwen(label or "", data_name="math")
-    if pred_qwen:
-        info["pred_qwen"] = pred_qwen
-        pred_raw = pred_qwen
-    if gold_qwen:
-        info["gold_qwen"] = gold_qwen
-        gold_raw = gold_qwen
-
     # 1) Robust equality (tuples, floats, latex to text, and so on).
     try:
         from .verify_utils import grade_answer  # type: ignore
-        ok_grade = bool(grade_answer(pred_raw, gold_raw))
+        with _time_limit(_GRADE_TIMEOUT_S):
+            ok_grade = bool(grade_answer(pred_raw, gold_raw))
         info["grade_answer"] = ok_grade
         if ok_grade:
             info.update({"match": True, "method": "grade_answer"})

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Emit, and optionally run, the reference cells of the E4 critic comparison.
 
-The critic comparison (paper arXiv:2603.06859v3, Section 4 and Appendix B.7)
+The critic comparison (paper arXiv:2603.06859, Section 4 and Appendix B.7)
 scores a learned decision-value critic and C3's own low-budget measurement on
 held-out decision points against one independent reference: sixteen fresh
 continuations of every held-out alternative. This driver produces that
@@ -11,8 +11,8 @@ reference. It replays the alternatives the evaluation cell recorded
 role, and draws only the downstream continuations, under a replay seed the cell
 did not use.
 
-Why the seed must differ. The batched replay path seeds continuation r of
-alternative j from (run seed, question id, j, r, role), not from the
+Why the seed must differ. Continuation r of alternative j is seeded from
+(run seed, question id, j, r, role), not from the
 continuation count, so sixteen continuations under the cell's own seed would
 repeat the cell's four as their first four. A seed equal to the cell's is
 refused here, and `e4_critic.py evaluate` refuses such a reference again.
@@ -42,7 +42,7 @@ Examples:
 
     # Run the reference only.
     python scripts/70_rebuild/e4_reference_cells.py --prep <prep dir> --model_root /models \\
-        --results_root /abs/path/20_data/results --seeds 3003
+        --results_root /abs/path/results --seeds 3003
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ DEFAULT_SEEDS = "3003,4004"
 DEFAULT_REPLAYS = 16
 DEFAULT_WORKFLOW = "a2"
 DEFAULT_MODEL = "4b=Qwen3-4B-Instruct-2507"
-DEFAULT_RESULTS_ROOT = "20_data/results"
+DEFAULT_RESULTS_ROOT = "results"
 DEFAULT_ANALYSIS_YAML = "configs/analysis.yaml"
 DEFAULT_TIMEOUT_H = 12.0
 

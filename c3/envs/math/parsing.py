@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-MathEnv parsing helpers (migrated from C3).
+MathEnv parsing helpers.
 
-Public (C3-compatible):
+Public:
 - parse_numeric_answer(text) -> Optional[str]
 - parse_answer(text) -> Optional[str]
 - numeric_equal(gt_raw, pred_token) -> bool
@@ -10,7 +10,7 @@ Public (C3-compatible):
 - most_frequent(lst) -> Optional[str]      # tie-break: lexicographically smallest
 - enforce_final_numeric_line(text, style="hash"|"boxed", only_if_missing=True) -> str
 
-Compatibility (used by current math/reward.py before FS-008):
+Used by math/reward.py:
 - parse_math_answer(text) -> (Optional[str], method: str)
 - normalize_math_answer(ans) -> (normalized_str, Optional[Fraction])
 - extract_last_boxed(text) / extract_hash_answer(text)
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from fractions import Fraction
 from typing import List, Optional, Tuple
 
@@ -31,7 +31,6 @@ __all__ = [
     "compute_accuracy",
     "most_frequent",
     "enforce_final_numeric_line",
-    # compatibility
     "parse_math_answer",
     "normalize_math_answer",
     "extract_last_boxed",
@@ -92,6 +91,10 @@ _RE_PAREN_NUM = re.compile(r"\(\s*([+-]?\d+)\s*\)")
 # -----------------------------------------------------------------------------
 
 _TRAIL_PUNCT = " \t\r\n.。；;，,"
+
+# The largest power of ten a number may reach: `Fraction` writes an exponent out in full,
+# so `1e999999999` would be an integer of a billion digits.
+_MAX_EXPONENT = 10_000
 
 
 def _strip_trailing_junk(s: str) -> str:
@@ -287,28 +290,30 @@ def _to_fraction(token: str) -> Optional[Fraction]:
       - mixed: 1 1/2, -1 1/2
       - fraction: 11/2, -11/2
       - decimal/integer: Decimal -> Fraction
+    Anything else is None: no number, a zero denominator, an infinity, or an exponent
+    above `_MAX_EXPONENT`.
     """
     if token is None:
         return None
     s = _strip_commas(token)
 
-    m = re.fullmatch(_NUM_MIXED, s)
-    if m:
-        sign = -1 if s.startswith("-") else 1
-        a, b, c = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        return sign * (abs(a) + Fraction(b, c))
-
-    if re.fullmatch(rf"[-+]?{_NUM_FRACTION}", s):
-        sign = -1 if s.startswith("-") else 1
-        num, den = re.split(r"/", s.replace("+", ""))
-        try:
-            return sign * Fraction(int(num.strip().lstrip("+-")), int(den.strip()))
-        except Exception:
-            return None
-
     try:
-        return Fraction(Decimal(s))
-    except (InvalidOperation, ValueError):
+        m = re.fullmatch(_NUM_MIXED, s)
+        if m:
+            sign = -1 if s.startswith("-") else 1
+            a, b, c = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            return sign * (abs(a) + Fraction(b, c))
+
+        if re.fullmatch(rf"[-+]?{_NUM_FRACTION}", s):
+            sign = -1 if s.startswith("-") else 1
+            num, den = re.split(r"/", s.replace("+", ""))
+            return sign * Fraction(int(num.strip().lstrip("+-")), int(den.strip()))
+
+        value = Decimal(s)
+        if value.is_finite() and abs(value.adjusted()) > _MAX_EXPONENT:
+            return None
+        return Fraction(value)
+    except (ArithmeticError, ValueError):
         return None
 
 
@@ -404,7 +409,7 @@ def enforce_final_numeric_line(text: str, style: str = "hash", only_if_missing: 
 
 
 # -----------------------------------------------------------------------------
-# OpenRLHF compatibility wrappers (pre-FS-008)
+# What math/reward.py calls
 # -----------------------------------------------------------------------------
 
 def parse_math_answer(text: str) -> Tuple[Optional[str], str]:

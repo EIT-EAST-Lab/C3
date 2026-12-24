@@ -136,10 +136,10 @@ class Actor(nn.Module):
 
         output = self.model(sequences, attention_mask=forward_attention_mask, position_ids=position_ids)
 
-        # Critical fix: do not cast the whole logits tensor with .to(float32). That copies a
-        # (B, T, V) tensor and goes straight to OOM. When more precision is needed,
-        # log_probs_from_logits selects a suitable cross-entropy implementation internally,
-        # and the entropy path is chunked as well.
+        # The logits stay in the dtype of the model (bf16 in the paper's runs): upstream casts
+        # them to float32 here, which copies a (B, T, V) tensor and runs out of memory on long
+        # sequences. The log-probabilities are therefore computed in that dtype as well.
+        # docs/41_changes_from_openrlhf.md records the difference.
         logits = output["logits"]
 
         if return_entropy:

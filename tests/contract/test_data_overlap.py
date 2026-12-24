@@ -201,14 +201,14 @@ def test_gate_exits_two_on_a_malformed_line(tmp_path: Path) -> None:
 
 
 def test_gate_skips_artifacts_that_were_not_prepared(tmp_path: Path) -> None:
-    """The default preparation leaves HumanEval and APPS out, so missing is normal."""
+    """A preparation that was told to leave some artifacts out is still checked."""
     out_dir = tmp_path / 'prepared'
     _write_jsonl(out_dir / 'MATH' / 'train.jsonl', [{'input': 'train only'}])
     _write_jsonl(out_dir / 'MATH500' / 'test.jsonl', [{'input': 'eval only'}])
     proc = _run_gate(out_dir, manifest=MANIFEST)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert 'MATH-train x MATH500 : 0' in proc.stdout
-    assert '[SKIP] not prepared: HumanEval' in proc.stdout
+    assert '[SKIP] not prepared: MBPP-test' in proc.stdout
     assert '[SKIP] not prepared: CMATH-train' in proc.stdout
 
 
@@ -607,8 +607,8 @@ def test_cmath_train_subtracts_the_test_split_of_the_same_revision() -> None:
 
 
 def test_the_three_repinned_entries_carry_an_immutable_revision() -> None:
-    """Their upstream moved: the revision is a commit hash (pinned 2026-09-15) and the
-    sha256 is either still unfilled or a real digest written on the platform."""
+    """Their upstream moved: the revision is a commit hash, and the
+    sha256 is either still unfilled or a real digest."""
     for name in ('MATH-train', 'CMATH-train', 'CMATH-test'):
         item = _entry(name)
         rev = item['source']['revision']
@@ -623,8 +623,6 @@ def test_the_artifacts_that_did_not_change_keep_their_pins() -> None:
     unchanged = {
         'GSM8K-test': 'e53f048856ff4f594e959d75785d2c2d37b678ee',
         'MATH500': '33b8b6415e2c3765cb6b0ac1a63b550167e7eb87',
-        'HumanEval': 'd009b64cde5bb5a7d0915975916644532214c91a',
-        'APPS': 'ac6966973a0bd7bb274836fc34782df80e56dd93',
         'MBPP-train': '4bb6404fdc6cacfda99d4ac4205087b89d32030c',
         'MBPP-test': '4bb6404fdc6cacfda99d4ac4205087b89d32030c',
     }

@@ -16,7 +16,7 @@ outputs:
     - precalculus
     split: train
     revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
-    license: check HF card
+    license: MIT
     notes: Canonical MATH training split. Upstream stores one config per subject,
       so the train split of the benchmark is the union of the seven subject train
       splits listed above. They are read in that order and concatenated, then deduplicated
@@ -26,9 +26,7 @@ outputs:
       which is the key scripts/10_data/check_overlap.py compares. A repeated statement is
       dropped (this revision ships one problem twice inside the train split) and so is
       every problem that also occurs in the test split (this revision ships one of those
-      too). 7496 rows result. This replaces the mirror qwedsacf/competition_math, whose only split was named
-      train but held 12500 rows, the MATH train and test sets together, and therefore
-      contained every MATH500 problem.
+      too). 7496 rows result.
 - name: MATH-test
   type: math
   output_path: data/MATH/test_full.jsonl
@@ -47,13 +45,13 @@ outputs:
     - precalculus
     split: test
     revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
-    license: check HF card
+    license: MIT
     notes: Canonical MATH test split, the union of the seven subject test splits of
       the revision MATH-train already reads. The same builder assembles it in the
       same config order, with the same deduplication rule and the same row format,
       so the only difference from MATH-train is the split. It is the parent set of
-      MATH500, whose 500 problems are drawn from it. Evaluation and the E1 screening
-      pass only, never training, and it shares no problem with any training artifact,
+      MATH500, whose 500 problems are drawn from it. Evaluation and the selection of
+      MATH-pool only, never training, and it shares no problem with any training artifact,
       which scripts/10_data/check_overlap.py verifies on every strict run. The sha256
       pin is set, so it is the gate and expected_rows is documentation, the same
       way MATH-train is pinned.
@@ -66,16 +64,15 @@ outputs:
     kind: local
     id: configs/data/pool_informative_ids.json
     parent: MATH-test
-    license: check HF card
-    notes: The informative-question pool of the E1 screening pass, which is the
-      subset of MATH-test holding the rows whose ids the list in
+    license: MIT
+    notes: The question pool of the measurements of Section 3, which is the subset of
+      MATH-test holding the 500 rows whose ids the list in
       configs/data/pool_informative_ids.json names, taken in the order that list
-      gives. The repository ships the id list and not the problem statements, so no
-      dataset row is redistributed, and the ids are the ones row_id in
-      c3/analysis/rebuild/pool_ids.py computes, which is the same function the
-      screening pass calls when it writes the list. No expected_rows is pinned
-      because the row count is the length of that list. While the list is empty the
-      builder prints a SKIP line and writes no file.
+      gives; docs/30_data_sources.md states the rule that selects them. The
+      repository ships the id list and not the problem statements, so no dataset row
+      is redistributed, and the ids are the ones row_id in
+      c3/analysis/rebuild/pool_ids.py computes. No expected_rows is pinned because the
+      row count is the length of that list.
 - name: GSM8K-test
   type: math
   output_path: data/GSM8K/test.jsonl
@@ -86,7 +83,7 @@ outputs:
     config: main
     split: test
     revision: e53f048856ff4f594e959d75785d2c2d37b678ee
-    license: check HF card
+    license: MIT
     notes: GSM8K test split, used for evaluation only. No deduplication and no subtraction;
       the file is the upstream split as shipped.
 - name: MATH500
@@ -99,7 +96,7 @@ outputs:
     config: default
     split: test
     revision: 33b8b6415e2c3765cb6b0ac1a63b550167e7eb87
-    license: check HF card
+    license: not stated on the HF card
     notes: MATH-500 benchmark, used for evaluation only. Its 500 problems are drawn
       from the MATH test set, so no training artifact may contain any of them; that
       is what scripts/10_data/check_overlap.py verifies.
@@ -115,7 +112,7 @@ outputs:
     split: validation
     subtract_split: test
     revision: 6a626b7266f7c84fd2d2421ad695ffb34b8f9d69
-    license: check HF card
+    license: CC BY 4.0
     notes: Upstream ships no train split, so the training artifact is the validation
       split (600 problems) minus every problem whose statement also occurs in the
       test split of the same revision (3 problems), which leaves 597. Statements are
@@ -132,38 +129,9 @@ outputs:
     config: default
     split: test
     revision: 6a626b7266f7c84fd2d2421ad695ffb34b8f9d69
-    license: check HF card
-    notes: The real upstream test split, 1098 problems, used for evaluation only.
-      The revision previously pinned here (9b140b4015a1c33b1f91fdb04400cefb9ea6db7e)
-      had no test split at all, and the loader silently prepared the validation split
-      under this name, so the CMATH evaluation file was a byte-for-byte copy of the
-      CMATH training file. Both entries must stay on the same revision.
-- name: HumanEval
-  type: code
-  output_path: data/HumanEval/test.jsonl
-  sha256: 7437e50751b47f8b92915e02fcbf018ea2985956df3735eaf153be1313d6eb24
-  source:
-    kind: huggingface
-    id: openai/openai_humaneval
-    config: null
-    split: test
-    revision: d009b64cde5bb5a7d0915975916644532214c91a
-    license: check HF card
-    notes: HumanEval benchmark, used for evaluation only. Prepared only when prepare_all.sh
-      is called with --prepare_humaneval 1. No deduplication and no subtraction.
-- name: APPS
-  type: code
-  output_path: data/APPS/test.jsonl
-  sha256: cb85a6526d2250cd45598e54d3f2eab42f45d6f6e731efdcfc4625a21b060fe0
-  source:
-    kind: huggingface
-    id: codeparrot/apps
-    config: null
-    split: test
-    revision: ac6966973a0bd7bb274836fc34782df80e56dd93
-    license: check HF card
-    notes: APPS benchmark, used for evaluation only. Prepared only when prepare_all.sh
-      is called with --prepare_apps 1. No deduplication and no subtraction.
+    license: CC BY 4.0
+    notes: The upstream test split, 1098 problems, used for evaluation only. Both
+      CMATH entries must stay on one revision that has both splits.
 - name: MBPP-train
   type: code
   output_path: data/MBPP/train.jsonl
@@ -174,7 +142,7 @@ outputs:
     config: full
     split: train
     revision: 4bb6404fdc6cacfda99d4ac4205087b89d32030c
-    license: check HF card
+    license: CC BY 4.0
     notes: MBPP train split of the full config, the training artifact of the code
       task, minus every problem that also occurs in an evaluation artifact. Of the
       374 rows upstream ships, 3 occur in MBPP-test and 54 more occur in MBPP+ (which
@@ -192,7 +160,7 @@ outputs:
     config: full
     split: test
     revision: 4bb6404fdc6cacfda99d4ac4205087b89d32030c
-    license: check HF card
+    license: CC BY 4.0
     notes: MBPP test split of the full config, used for evaluation only. Same revision
       as MBPP-train.
 - name: MBPP+
@@ -202,16 +170,15 @@ outputs:
   source:
     kind: evalplus
     id: mbpp_plus
-    license: check EvalPlus
+    license: Apache-2.0 (EvalPlus); the MBPP problems are CC BY 4.0
     revision: evalplus@0.3.1
     notes: MBPP+ evaluation artifact, 378 tasks with 1174 base inputs and 39841 plus
       inputs, one generated test each. A row carries the statement taken out of the
       EvalPlus docstring prompt, the reference solution, every input as a literal, and
       a test_setup_code that computes the expected value by running the reference and
       compares with EvalPlus's own rules. The expected values are not stored because
-      writing them out comes to 1.3 GB. Until 0.2.4 this entry pinned the sha256 of a
-      file whose 378 rows were empty, which is issue 2. There is no fallback source any
-      more. EvalPlus is the only one, and preparation fails when it is unavailable.
+      writing them out comes to 1.3 GB. EvalPlus is the only source, and preparation
+      fails when it is unavailable.
 - name: Minerva-Math
   type: math
   output_path: data/MINERVA_MATH/test.jsonl
@@ -223,35 +190,28 @@ outputs:
     config: default
     split: test
     revision: ee46ddc498933b1977577953250ca5c66be64f96
-    license: check HF card
-    notes: Minerva Math (the OCWCourses and MATH subset used by the Minerva paper),
+    license: not stated on the HF card
+    notes: Minerva Math, the 272 OCWCourses problems released with the Minerva paper,
       evaluation only. Upstream rows carry exactly two string columns, question and
       answer, so the prepared row is question to input and answer to answer, with
-      no solution, level or subject. Candidate benchmark for the start-accuracy probe;
-      it is not used by any training or paper configuration yet.
+      no solution, level or subject. A suite of the long-generation run (Table 7).
 - name: OlympiadBench
   type: math
   output_path: data/OLYMPIADBENCH/test.jsonl
-  sha256: 49ad5b6388ccb9c640d0f69483fc04ced828db48689e8320fe3ef1fc2ae7562e
+  sha256: ff7da990365e51fd3e3715b185ed29fa630e79b93eb751d545ea4c494d18b608
+  expected_rows: 573
   source:
     kind: huggingface
     id: math-ai/olympiadbench
     config: default
     split: test
-    multi_answer_policy: drop
-    unit_policy: drop
     revision: 4faaf1e6ec17d11a4218a9bf4c049ecaf954dd84
-    license: check HF card
+    license: not stated on the HF card
     notes: The open-ended, text-only, English maths subset of OlympiadBench, which
       upstream calls OE_TO_maths_en_COMP, mirrored here under a real test split of
-      674 rows. The answer column, final_answer, is a list of strings, and 93 of the
-      674 rows hold more than one answer while 9 carry a separate unit string, so
-      multi_answer_policy (drop, first or join_comma) and unit_policy (drop, ignore
-      or append) decide what the single answer string of a prepared row is. Both are
-      set to drop by the maintainers on 2026-09-15 (single-string scoring cannot take multi-answer
-      or unit rows); the builder refuses to run while they are. No expected_rows is
-      pinned because the row count follows from those two policies. Candidate benchmark
-      for the start-accuracy probe.
+      674 rows. The scorer compares one answer string, so the 93 rows that upstream
+      marks is_multiple_answer and the 9 rows that carry a unit are dropped; one row is
+      both, and 573 remain. Read by the start-accuracy probe only.
 - name: AMC23
   type: math
   output_path: data/AMC23/test.jsonl
@@ -263,12 +223,12 @@ outputs:
     config: default
     split: test
     revision: 80815d37005feb82cd7f8fbc6901d5d3eff43057
-    license: check HF card
+    license: not stated on the HF card
     notes: The 40 short-answer problems of AMC 2023, evaluation only. Upstream rows
       carry id, question, answer and url, so the prepared row is question to input
-      and answer to answer, with the upstream id kept as unique_id. Forty problems
-      is too few for a tight interval on one pass, so the probe samples each problem
-      several times. Candidate benchmark for the start-accuracy probe.
+      and answer to answer, with the upstream id kept as unique_id. A suite of the
+      long-generation run (Table 7), sampled 16 times per problem because forty
+      problems give a wide interval on one pass.
 - name: AIME24
   type: math
   output_path: data/AIME24/test.jsonl
@@ -280,12 +240,12 @@ outputs:
     config: default
     split: test
     revision: 83a7f387baaa524a8bda0022eac0541582297103
-    license: check HF card
+    license: Apache-2.0
     notes: The 30 problems of AIME 2024, evaluation only. Upstream rows carry id,
       problem, solution and url and have no answer column at all; the answer is the
       content of the last \boxed{} of solution, and the builder fails loudly on a
       row where that extraction comes back empty rather than writing an unscorable
-      row. Candidate benchmark for the start-accuracy probe.
+      row. With AIME25 it is the AIME suite of the long-generation run (Table 7).
 - name: AIME25
   type: math
   output_path: data/AIME25/test.jsonl
@@ -297,10 +257,9 @@ outputs:
     config: default
     split: test
     revision: 563bb8404243c5f09de6ec262f2db674fe5bce9b
-    license: check HF card
+    license: Apache-2.0
     notes: The 30 problems of AIME 2025, evaluation only. Upstream rows carry problem,
       answer and id, so the prepared row is problem to input and answer to answer,
-      with the upstream id kept as unique_id. The paper already reports AIME 2025,
-      and this entry exists so that the same 30 problems can be prepared from a pinned
-      revision and, if the maintainers decide so, merged with AIME24 into one 60-problem
-      suite.
+      with the upstream id kept as unique_id. The 5-seed runs (Tables 2 and 8) report
+      it alone; the long-generation run (Table 7) reports it merged with AIME24 as one
+      suite of 60 problems.

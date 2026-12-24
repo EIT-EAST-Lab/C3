@@ -22,7 +22,6 @@ Note:
 from __future__ import annotations
 
 import logging
-import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,14 +71,17 @@ def _as_list(x: Any) -> List[Any]:
     return [x]
 
 
-def _to_int_or_none(x: Any) -> Optional[int]:
+def _cap_or_none(x: Any) -> Optional[int]:
+    """A row cap. None is no cap; anything but a positive integer is an error, not "no cap"."""
     if x is None:
         return None
     try:
-        v = int(x)
-    except Exception:
-        return None
-    return v if v > 0 else None
+        value = int(x)
+    except (TypeError, ValueError):
+        value = 0
+    if value <= 0:
+        raise ValueError(f"A row cap (`limit` in a task file, --max_samples) is a positive integer or null, got {x!r}.")
+    return value
 
 
 def _is_local_file(path: str) -> bool:
@@ -230,7 +232,7 @@ def _normalize_ds_entry(entry: Union[str, Mapping[str, Any]], default_split: str
         d["weight"] = 1.0
 
     d["streaming"] = bool(d.get("streaming", False))
-    d["limit"] = _to_int_or_none(d.get("limit", None))
+    d["limit"] = _cap_or_none(d.get("limit", None))
 
     return d
 
@@ -343,7 +345,7 @@ def _ensure_answer_column(ds: Any, datasource: str) -> Any:
 
 def _apply_limit(ds: Any, limit: Optional[int], *, name: str) -> Any:
     """Per-entry cap. For iterable datasets we use `.take()` if available."""
-    n = _to_int_or_none(limit)
+    n = _cap_or_none(limit)
     if n is None:
         return ds
 
@@ -367,7 +369,7 @@ def _apply_limit(ds: Any, limit: Optional[int], *, name: str) -> Any:
 
 def _apply_global_cap(ds: Any, cap: Optional[int]) -> Any:
     """Global cap AFTER mixing (map-style only)."""
-    n = _to_int_or_none(cap)
+    n = _cap_or_none(cap)
     if n is None:
         return ds
     if hasattr(ds, "select") and hasattr(ds, "__len__"):
@@ -665,7 +667,8 @@ class EpochTrainDatasetBuilder:
             s = float(sum(ws))
             probs = [w / s for w in ws] if s > 0 else None
 
-            # Key: all_exhausted => consume each dataset once per epoch, total size ~ sum(len_i)
+            # all_exhausted draws until the last source runs out, so every row is seen and a
+            # source that runs out earlier is repeated.
             out = datasets.interleave_datasets(
                 ds_list,
                 probabilities=probs,
@@ -736,7 +739,7 @@ def load_task_datasets(
             weights=tuple(train_weights),
             base_seed=int(seed),
             reshuffle_each_epoch=bool(reshuffle_each_epoch),
-            max_train_samples=_to_int_or_none(max_train_samples),
+            max_train_samples=_cap_or_none(max_train_samples),
         )
         train = train_builder.build(epoch=0)
     else:

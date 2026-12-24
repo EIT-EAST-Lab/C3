@@ -1,5 +1,5 @@
 # tests/unit/test_eval_method_labels.py
-"""What a method LABEL is allowed to be, along the evaluation path of record.
+"""What a method LABEL is allowed to be, along the evaluation path.
 
 The path is `scripts/70_rebuild/final_eval.py`
 -> `scripts/50_eval/paper_main_results.sh one`, and the label travels the whole

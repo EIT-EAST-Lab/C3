@@ -1,8 +1,8 @@
 """The data-prep write door refuses rows without an answer, and CMATH's `golden` column is read.
 
-On 2026-09-15 the prepared CMATH train and test files carried an empty answer in every row
-(upstream calls the column `golden`; the row builder knew only answer / output / label / target)
-and the strict pass reported [OK] on both. These tests pin the gate that now stops that.
+Upstream calls the CMATH answer column `golden`; a row builder that knows only answer, output,
+label and target writes an empty answer into every row, and a checksum of such a file still
+matches. These tests pin the gate that stops that.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # tests/unit/test_rebuild_e3a_strata.py
-"""The stratified E3a ablation bias (Table 9) and its independent recheck.
+"""The stratified E3a ablation bias (Table 9) and its numpy recheck.
 
-The fixture is the hand computable bias map of `test_rebuild_bias_coupling.py`:
+The fixture is the hand computable bias map of `test_rebuild_bias_map.py`:
 four decision points of high influence and no value difference (bias exactly
 zero), four of high influence where the alternatives differ (bias 0.75 each)
 and four of low influence. What is pinned: the Table 9 keys come out of the

@@ -18,6 +18,7 @@ import sys
 import types
 
 import pytest
+from scipy import stats
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT_DIR = os.path.join(REPO_ROOT, "scripts", "70_rebuild")
@@ -145,12 +146,19 @@ def _scores(tmp_path, split_path, split_doc, mult=1, name=None, fn=None, debug=N
                               "all": {"n_rows": 28 * mult, "n_rollouts": 112 * mult, "n_points": 7},
                               "ratio_rows": float(mult), "ratio_rollouts": float(mult),
                               "debug_max_rows": debug},
-                     "files": ["20_data/results/E1/a2/4b/sweep_n4/buckets.jsonl"]},
+                     "files": ["results/E1/a2/4b/sweep_n4/buckets.jsonl"]},
            "truncation": {"max_len": 512, "n": 12, "n_truncated": 0},
            "points": points}
     path = tmp_path / (name or "scores_%dx.json" % mult)
     path.write_text(json.dumps(doc), encoding="utf-8")
     return str(path)
+
+
+def _pattern_reference_means(p, replays=16, first=None):
+    """Mean returns of the alternatives in a `_reference` cell, over the first replays."""
+    first = replays if first is None else first
+    correct = [min((p["question_id"] * 3 + j * 5) % 17, replays) for j in range(len(p["candidates"]))]
+    return [min(k, first) / first for k in correct]
 
 
 def _eval_args(split_path, ref_path, scores, out_dir, undefined="exclude", manifest=None, **kw):
@@ -205,6 +213,9 @@ def test_paired_stats_hand_example():
     assert st["p_t"] == pytest.approx(1 - t / math.sqrt(2 + t * t))
     lo, hi = st["boot_ci95"]
     assert 0.4 - 1e-12 <= lo <= 0.6 <= hi <= 0.8 + 1e-12
+    for name, mean, low, high in (("boot_ci95_c3", 0.8, 0.6, 1.0), ("boot_ci95_critic", 0.2, 0.0, 0.4)):
+        lo, hi = st[name]
+        assert low - 1e-12 <= lo <= mean <= hi <= high + 1e-12, name
     empty = e4.paired_stats([], [])
     assert empty["n"] == 0 and empty["mean_diff"] is None
 
@@ -218,19 +229,6 @@ def test_format_p_tiers():
     assert e4.format_p(0.304) == "= 0.30"
     assert e4.format_p(None) is None
     assert e4.format_p(float("nan")) is None
-
-
-def _repo_module(name):
-    return __import__(name, fromlist=["_"])
-
-
-def test_format_p_and_source_path_agree_with_the_repository():
-    summary = _repo_module("c3.analysis.rebuild.summary")
-    for p in (1e-9, 0.0005, 0.001, 0.004, 0.0099, 0.01, 0.049, 0.5, 1.0, None, float("inf")):
-        assert e4.format_p(p) == summary.format_p(p)
-    for path in ("20_data/results/E4/x/buckets.jsonl", "/abs/runs/E4/b.jsonl",
-                 "a/20_data/results/E1/c/buckets.jsonl"):
-        assert e4.source_path(path) == summary.source_path(path)
 
 
 # -----------------------------------------------------------------------------
@@ -351,7 +349,8 @@ def test_prepare_reference_writes_the_heldout_points(tmp_path):
 
 
 def test_prepare_reference_reuse_file_is_read_by_the_repository_loader(tmp_path):
-    replay = _repo_module("c3.analysis.replay")
+    from c3.analysis import replay
+
     _cell_path, split_path, doc, _ = _split(tmp_path, frac=0.3, seed=0)
     out = tmp_path / "prep"
     e4.run_prepare(split_path, str(out))
@@ -394,8 +393,13 @@ def test_evaluate_writes_every_key_the_manifest_expects(tmp_path):
     assert e4.main(_eval_args(split_path, ref, scores, out)) == 0
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     ev = json.loads((out / "e4_eval.json").read_text(encoding="utf-8"))
-    want = set(e4.PRIMARY_KEYS) | {e4.KEY_MULT[2], e4.KEY_MULT[4]}
+    want = set(e4.PRIMARY_KEYS) | {e4.KEY_MULT[2], e4.KEY_MULT[4], e4.KEY_CRITIC_CI_HI}
     assert set(summary["keys"]) == want
+    intervals = {m: ev["results"]["exclude"]["%dx" % m]["stats"]["boot_ci95_critic"] for m in (1, 2, 4)}
+    assert summary["keys"][e4.KEY_CRITIC_CI_HI]["value"] == max(hi for _lo, hi in intervals.values())
+    assert summary["keys"][e4.KEY_C3_CI_LO]["value"] == \
+        ev["results"]["exclude"]["1x"]["stats"]["boot_ci95_c3"][0]
+    assert summary["keys"][e4.KEY_C3_CI_LO]["value"] <= summary["keys"][e4.KEY_C3]["value"]
     assert e4.VERDICT_KEY not in summary["keys"]
     assert summary["experiment"] == "E4" and summary["undefined_rho"] == "exclude"
     n = summary["keys"][e4.KEY_N]["value"]
@@ -404,15 +408,18 @@ def test_evaluate_writes_every_key_the_manifest_expects(tmp_path):
         assert set(rec) >= {"value", "n", "unit", "source", "note"}
         assert isinstance(rec["source"], list) and rec["source"]
         assert rec["unit"] == e4.KEY_UNITS[key]
-    assert summary["keys"][e4.KEY_P]["value"] in ("< 0.001", "< 0.01") or \
-        summary["keys"][e4.KEY_P]["value"].startswith("= ")
+    paired = [(p["rho_c3"], p["critic"]["1x"]["rho"]) for p in ev["points"] if p["in_primary_set"]]
+    assert len(paired) == n
+    p_value = stats.ttest_rel([a for a, _ in paired], [b for _, b in paired]).pvalue
+    assert summary["keys"][e4.KEY_P]["value"] == e4.format_p(p_value)
     for key in (e4.KEY_CRITIC, e4.KEY_C3):
         assert -1.0 <= summary["keys"][key]["value"] <= 1.0
     assert summary["keys"][e4.KEY_DIFF]["value"] == pytest.approx(
         summary["keys"][e4.KEY_C3]["value"] - summary["keys"][e4.KEY_CRITIC]["value"])
     assert ev["keys"] == summary["keys"]
     assert len(ev["points"]) == doc["n_heldout"]
-    assert ev["criterion"]["decided_by"].endswith("not written by this script")
+    assert ev["headline"]["critic"] == summary["keys"][e4.KEY_CRITIC]["value"]
+    assert ev["headline"]["c3"] == summary["keys"][e4.KEY_C3]["value"]
     assert ev["results"]["zero"]["1x"]["stats"]["n"] >= ev["results"]["exclude"]["1x"]["stats"]["n"]
     assert ev["diagnostics"]["reference_seed"] == 3003 and ev["diagnostics"]["cell_seed"] == 0
     assert ev["diagnostics"]["alternatives_whose_first_c_reference_replays_are_the_c3_replays"] == 0
@@ -427,9 +434,59 @@ def test_evaluate_keys_follow_a_given_manifest(tmp_path):
     assert e4.main(_eval_args(split_path, ref, scores, out, manifest=str(manifest_path))) == 0
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     manifest = e4.read_json(str(manifest_path))
-    assert set(summary["keys"]) == set(e4.PRIMARY_KEYS) | {e4.KEY_MULT[2], e4.KEY_MULT[4]}
+    assert set(summary["keys"]) == \
+        set(e4.PRIMARY_KEYS) | {e4.KEY_MULT[2], e4.KEY_MULT[4], e4.KEY_CRITIC_CI_HI}
     for key, rec in summary["keys"].items():
         assert key in manifest and rec["unit"] == manifest[key]["unit"]
+
+
+def test_evaluate_reads_a_second_reference(tmp_path):
+    """How far two references agree, and C3 against the reference on the common points."""
+    _c, split_path, doc, ref, scores = _full_setup(tmp_path)
+    second = _reference(tmp_path, doc, seed=4004, name="ref2.jsonl")
+    # one held-out point where the second reference reverses the order of the first
+    rows = [json.loads(line) for line in open(second, encoding="utf-8")]
+    rows[0]["candidates"] = [
+        dict(c, returns=[1.0 - r for r in c["returns"]]) for c in rows[0]["candidates"]]
+    with open(second, "w", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(r) + "\n" for r in rows)
+    out = tmp_path / "eval"
+    assert e4.main(_eval_args(split_path, ref, scores, out, second_reference=second)) == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    ev = json.loads((out / "e4_eval.json").read_text(encoding="utf-8"))
+    assert set(e4.SECOND_REFERENCE_KEYS) <= set(summary["keys"])
+
+    agree, common = [], []
+    for i, (p, out_point) in enumerate(zip(doc["heldout"], ev["points"])):
+        first = _pattern_reference_means(p)
+        by_budget = {}
+        for k in e4.SECOND_REFERENCE_BUDGETS:
+            means = _pattern_reference_means(p, first=k)
+            means = [1.0 - v for v in means] if i == 0 else means
+            by_budget[k] = (None if len(set(means)) < 2 or len(set(first)) < 2
+                            else float(stats.spearmanr(means, first).correlation))
+            got = out_point["rho_second"][str(k)]
+            assert got is None if by_budget[k] is None else got == pytest.approx(by_budget[k])
+        if by_budget[16] is not None:
+            agree.append(by_budget[16])
+        if out_point["rho_c3"] is not None and None not in by_budget.values():
+            common.append((out_point["rho_c3"], by_budget[16]))
+    assert agree and min(agree) == pytest.approx(-1.0) and common
+    values = {k: summary["keys"][k]["value"] for k in e4.SECOND_REFERENCE_KEYS}
+    assert values[e4.KEY_REF2_N] == len(agree)
+    assert values[e4.KEY_REF2] == pytest.approx(sum(agree) / len(agree))
+    assert values[e4.KEY_COMMON_N] == len(common)
+    assert values[e4.KEY_COMMON_C3] == pytest.approx(sum(a for a, _ in common) / len(common))
+    assert values[e4.KEY_COMMON_REF2] == pytest.approx(sum(b for _, b in common) / len(common))
+
+
+def test_evaluate_refuses_a_second_reference_that_is_the_first_again(tmp_path, capsys):
+    _c, split_path, doc, ref, scores = _full_setup(tmp_path)
+    again = _reference(tmp_path, doc, name="again.jsonl")
+    out = tmp_path / "eval"
+    assert e4.main(_eval_args(split_path, ref, scores, out, second_reference=again)) == 2
+    assert "replay seed 3003" in capsys.readouterr().err
+    assert not (out / "summary.json").exists()
 
 
 def test_evaluate_undefined_conventions(tmp_path):
@@ -629,10 +686,10 @@ def test_train_sweeps_selects_and_refits(tmp_path, monkeypatch):
     rep = e4.run_train(_train_args(split_path, out, "--backbone", "/models/mmbert",
                                    "--heads", "small=linear", "large=768"))
     assert len(rep["grid"]) == 6
-    assert [(g["lr"], g["head"]) for g in rep["grid"]] == [(lr, h) for lr in e4.PREREG_LRS for h in ("small", "large")]
+    assert [(g["lr"], g["head"]) for g in rep["grid"]] == [(lr, h) for lr in e4.SWEEP_LRS for h in ("small", "large")]
     assert rep["selected"]["lr"] == 3e-5 and rep["selected"]["head"] == "small"
-    assert rep["fixed"]["lrs_are_preregistered"] is True
-    assert rep["hyperparameters"]["epochs"] == 3 and rep["hyperparameters"]["max_len"] == 512
+    assert rep["fixed"]["lrs_are_the_sweep_default"] is True
+    assert rep["hyperparameters"]["epochs"] == 3 and rep["hyperparameters"]["max_len"] == 1024
     # the sweep trains on the inner-train rows, the refit on every training row
     assert all(c["val"] for c in calls[:6]) and not calls[6]["val"]
     assert calls[6]["n"] == rep["data"]["all"]["n_rows"] == 28
@@ -641,7 +698,7 @@ def test_train_sweeps_selects_and_refits(tmp_path, monkeypatch):
     assert rep["data"]["base_files"][0]["dropped_heldout_question"] == 3
     assert os.path.isfile(out / "train_report.json") and os.path.isfile(out / "final" / "critic.pt")
     cfg = json.loads((out / "final" / "critic_config.json").read_text(encoding="utf-8"))
-    assert cfg["widths"] == [] and cfg["max_len"] == 512
+    assert cfg["widths"] == [] and cfg["max_len"] == 1024
     assert rep["truncation"]["final"]["n"] == 28
 
 

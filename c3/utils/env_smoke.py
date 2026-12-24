@@ -351,7 +351,7 @@ def _render_prompt_for_role(
         try:
             ctx = _call_compat(
                 build_ctx,
-                # required by some variants (including yours)
+                # required by some variants
                 question=q,
                 role_outputs=ro,
                 topo_so_far=topo,
@@ -504,7 +504,7 @@ def _fake_actor_output(task_hint: str, ex: Dict[str, Any]) -> str:
 
     if any(k in hint for k in ("math", "gsm", "arithmetic", "algebra")) and ans is not None:
         return ans
-    if any(k in hint for k in ("code", "mbpp", "humaneval", "evalplus")):
+    if any(k in hint for k in ("code", "mbpp", "evalplus")):
         return ""
     return ans or ""
 

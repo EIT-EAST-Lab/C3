@@ -1,5 +1,5 @@
-"""Tests for the task configurations added for the rebuild study: the
-five deeper workflows, plus the two-agent copy the depth study reads.
+"""Tests for the task configurations of the depth study: the five deeper
+workflows, plus the two-agent copy it reads.
 
 The depth study measures one decision point per workflow, so the wiring of each
 workflow is a paper-facing fact: the topological order fixes which role is the
@@ -98,7 +98,7 @@ A2_TASK_YAML = "configs/tasks/math_a2.yaml"
 # cannot be measured at all.
 POOL_TASK_YAMLS = (A2_TASK_YAML,) + tuple(WORKFLOWS[workflow][0] for workflow in WORKFLOW_IDS)
 
-# What configs/tasks/math.yaml evaluates: the five suites of the main table, which
+# What configs/tasks/math.yaml evaluates: the five files of the four suites of Table 7, which
 # is what the evaluation that runs during training measures. The two saturation
 # controls (GSM8K-test, CMATH-test) are reported once, after training, and live in
 # configs/tasks/math_final_eval.yaml with the rest of the final protocol.
@@ -431,7 +431,7 @@ def test_task_yaml_differs_from_math_yaml_only_in_name_roles_path_and_the_pool_s
     MATHPOOL is the screened pool the depth study measures on. It is an
     evaluation suite of the six depth-study task files and of nothing else: the
     paper task trains, the pool is not a training set, and an evaluation suite
-    that exists only after the E1 screening pass has no business in the task file
+    that no trained model is evaluated on has no business in the task file
     a reader of the paper runs.
     """
     task_yaml, _roles_json, _topo = WORKFLOWS[workflow]
@@ -447,10 +447,10 @@ def test_task_yaml_differs_from_math_yaml_only_in_name_roles_path_and_the_pool_s
 
 
 def test_the_paper_task_evaluates_the_main_table_suites_and_not_the_screened_pool() -> None:
-    """The evaluation that runs during training is the five main-table suites.
+    """The evaluation that runs during training is the five files of Table 7's four suites.
 
     The two saturation controls are not among them: they are reported once, from
-    the evaluation of record after training, and carrying them here would pay for
+    the final evaluation after training, and carrying them here would pay for
     1,098 plus 1,319 problems at every monitoring evaluation for a curve nobody
     reads. The screened pool is absent for the reason the neighbouring test gives.
     """

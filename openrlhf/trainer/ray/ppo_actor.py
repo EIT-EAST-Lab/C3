@@ -813,11 +813,7 @@ class PolicyModelActor(BaseModelActor):
         """Append experience(s) to replay buffer (single or list)."""
         rb = self.trainer.replay_buffer
         if isinstance(experience, list):
-            try:
-                rb.extend(experience)
-            except Exception:
-                for e in experience:
-                    rb.append(e)
+            rb.extend(experience)
         else:
             rb.append(experience)
 

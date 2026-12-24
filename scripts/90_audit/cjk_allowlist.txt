@@ -13,11 +13,6 @@ c3/envs/math/parsing.py:答案是
 # Trailing punctuation stripped from an extracted answer.
 c3/envs/math/parsing.py:。；
 
-# Qwen-style answer extraction used by the MARFT math backend.
-c3/envs/math/backends/marft/parse_utils_qwen.py:答案是
-# Multiple-choice question rendering.
-c3/envs/math/backends/marft/parse_utils_qwen.py:选项
-
 # Trailing noise stripped during MARFT normalization.
 c3/envs/math/backends/marft/normalize.py:。；
 

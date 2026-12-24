@@ -162,3 +162,30 @@ def group_mean_std(x: torch.Tensor, group_ids: torch.Tensor, eps: float = 1e-8) 
     stds = torch.sqrt(vars_ + eps)
 
     return means[inv], stds[inv]
+
+
+def standardize_within_groups(x: torch.Tensor, group_ids: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:
+    """(x - group mean) / group standard deviation, row by row."""
+
+    mean, std = group_mean_std(x, group_ids, eps=eps)
+    return (x - mean) / std.clamp_min(eps)
+
+
+def c3_norm_group_ids(
+    scope: Optional[str], *, question_ids: torch.Tensor, sibling_group_ids: torch.Tensor
+) -> torch.Tensor:
+    """The group each message's C3 credit is standardized within (paper, Appendix B.2).
+
+    question (default): every message of one question, across roles. It is the group
+      the joint-action advantages of MAGRPO are standardized within.
+    sibling: the alternatives at one decision point. In such a group the leave-one-out
+      baseline and the group mean give the same standardized credit, because the two
+      raw credits differ by the constant factor n / (n - 1).
+    """
+
+    name = str(scope or "question").strip().lower()
+    if name == "question":
+        return _ensure_1d(question_ids, "question_ids").to(torch.long)
+    if name == "sibling":
+        return _ensure_1d(sibling_group_ids, "sibling_group_ids").to(torch.long)
+    raise ValueError(f"[C3][FAIL-FAST] Invalid c3_adv_norm_scope={scope!r}; expected question or sibling.")

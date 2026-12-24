@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / 'configs' / 'data_manifest.yaml'
 SHIPPED_ID_LIST = REPO_ROOT / 'configs' / 'data' / 'pool_informative_ids.json'
 
-SKIP_LINE = '[SKIP] MATHPOOL: pool_informative_ids.json is empty; run the E1 screening pass first'
+SKIP_LINE = '[SKIP] MATHPOOL: pool_informative_ids.json is empty'
 
 MATH_SUBJECT_CONFIGS = [
     'algebra',
@@ -238,7 +238,7 @@ def test_an_empty_id_list_skips_and_writes_nothing(capsys: Any, tmp_path: Path) 
 
 
 def test_the_shipped_id_list_is_the_screened_pool() -> None:
-    """What the repository ships: the 500 ids the E1 screening pass selected on 2026-09-15."""
+    """What the repository ships: the 500 ids `scripts/70_rebuild/question_pool.py` selects."""
     document = json.loads(SHIPPED_ID_LIST.read_text(encoding='utf-8'))
     assert document['source'] == 'MATH-test'
     ids = document['unique_ids']

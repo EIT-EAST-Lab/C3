@@ -1,4 +1,4 @@
-"""Env reward registry for C3 graft.
+"""Reward functions by environment name.
 
 Keep this module lightweight and import-safe.
 
@@ -21,6 +21,14 @@ from typing import Any, Callable, Dict, Tuple
 RewardFn = Callable[..., Tuple[float, Dict[str, Any]]]
 
 SUPPORTED_ENVS = ("MathEnv", "CodeEnv")
+
+
+class RewardBackendUnavailable(RuntimeError):
+    """The task asks for a scoring backend whose packages this environment does not have.
+
+    It stops the run. A comparison that fails is one answer scored without that backend;
+    a missing package would change how every answer is scored, without a word.
+    """
 
 
 def _normalize_env_name(env_name: str) -> str:
