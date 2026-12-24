@@ -43,9 +43,10 @@ Evaluation --> Tables["c3/analysis/rebuild/*"]
 | Training entry | `openrlhf/cli/train_ppo_ray_tooling.py`, `openrlhf/cli/train_ppo_ray.py`, `openrlhf/trainer/ppo_trainer.py` | Normalizes args, creates the models a method needs, drives PPO training | `marl_algorithm=auto` does not imply `c3`; C3 builds no critic unless `--c3_credit_variant` asks for one |
 | Math evaluation | `c3/envs/math/reward.py`, `c3/envs/math/backends/marft/*` | Math reward and answer checking | Current paper path scores only the final actor output |
 | Code evaluation | `c3/envs/code/reward.py`, `c3/envs/code/executor.py` | Code reward; runs a program and its tests in a child process with resource limits | Reward is the share of the tests that pass. The child process is not a security boundary ([30_data_sources.md](30_data_sources.md)) |
-| Paper training recipes | `c3/utils/paper_train_contract.py`, `scripts/40_train/paper_train.sh` | The three trained tables of the paper: `main` (Table 2), `long` (Table 7), `a3` (Table 8) | Every hyperparameter comes from the recipe, which names its source in Tables 5 and 6 or Appendix B.2 |
-| Final evaluation | `scripts/70_rebuild/final_eval.py`, `c3/analysis/rebuild/aggregate_5seed.py`, `c3/analysis/rebuild/aggregate_e2.py` | Evaluates each trained model after training and aggregates Tables 2, 7, 8 and 10 | One evaluation run has one k; the aggregations write only the keys their `--manifest` defines, and `configs/results_keys_v3.json` lists the paper's |
-| Measurements (Sections 3 and 4) | `scripts/70_rebuild/` drivers, `c3/analysis/rebuild/*` | Reliability, noise law, ablation bias and the critic comparison on a policy held fixed | `scripts/70_rebuild/README.md` maps each driver to its table and section |
+| Paper training recipes | `c3/utils/paper_train_contract.py`, `scripts/40_train/paper_train.sh` | The trained tables of the paper: `main` (Table 2), `variants` (R1), `scale_matched` (R5) and `a3` (Table 8) in the main setting, `long` (Table 7) and `long_seeds` (R4) in the long-generation setting | Every hyperparameter comes from the recipe, which names its source in Tables 5 and 6 or Appendix B.2 |
+| Final evaluation | `scripts/70_rebuild/final_eval.py`, `c3/analysis/rebuild/aggregate_5seed.py`, `c3/analysis/rebuild/aggregate_e2.py` | Evaluates each trained model after training and aggregates Tables 2, 7, 8, 10, R1, R2, R4, R5 and R7 | One evaluation run has one k; the aggregations write only the keys their `--manifest` defines, by default the paper's, `configs/results_keys.json` |
+| Search workflow (Appendix B.10) | `c3/protocol/tools.py`, `c3/envs/search/*`, `configs/tasks/search.yaml`, `configs/roles/search/roles_trio.json` | Two searchers with a BM25 tool and an answerer on HotpotQA | A role's recorded output is its message with the tool's return, so a continuation reads the returns of its prefix from the record |
+| Measurements (Sections 3 and 4, Appendix B.10) | `scripts/70_rebuild/` drivers, `c3/analysis/rebuild/*` | Reliability, noise law, ablation bias, the critic comparison, and credit on code and on search, on a policy held fixed | `scripts/70_rebuild/README.md` maps each driver to its table and section |
 
 ## Primary paper-facing defaults
 
@@ -53,17 +54,19 @@ Evaluation --> Tables["c3/analysis/rebuild/*"]
 
 - `math`: `configs/tasks/math.yaml`
 - `code`: `configs/tasks/code.yaml`
+- `search`: `configs/tasks/search.yaml` (Appendix B.10)
 
 ### Roles
 
 - math duo: `configs/roles/math/roles_duo.json`
 - code duo: `configs/roles/code/roles_duo.json`
+- search trio: `configs/roles/search/roles_trio.json`
 
 ### Main-results entrypoints
 
-- training: `scripts/40_train/paper_train.sh` (`RECIPE=main|long|a3`)
+- training: `scripts/40_train/paper_train.sh` (`RECIPE=main|variants|scale_matched|a3|long|long_seeds`)
 - final evaluation: `scripts/70_rebuild/final_eval.py`, aggregated by `c3.analysis.rebuild.aggregate_5seed` and `c3.analysis.rebuild.aggregate_e2`
-- measurements of Sections 3 and 4: `scripts/70_rebuild/` (see its README)
+- measurements of Sections 3 and 4 and of Appendix B.10: `scripts/70_rebuild/` (see its README)
 - fast wiring check: `scripts/30_smoke/smoke.sh`
 
 ## Core-path vs compatibility-path

@@ -2,8 +2,7 @@
 """
 E1b aggregation: the noise-law grid, written to results/E1b/summary.json.
 
-    python -m c3.analysis.rebuild.aggregate_e1b \
-        --results results/E1b --manifest configs/results_keys_v3.json --out summary.json
+    python -m c3.analysis.rebuild.aggregate_e1b --results results/E1b --out summary.json
 
 Directory layout:
 

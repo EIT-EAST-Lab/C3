@@ -35,7 +35,7 @@ When the trace is the state, a credit signal can be judged as any estimator is: 
 - **Training.** Used as the advantage in training a 2-agent team, C3 beats MAGRPO, the stronger baseline, by **+8.28** points on MATH500 over 5 training seeds (Holm-corrected p < 0.001).
 - **Cost.** At a 2048-token generation limit, C3 spends **37%** fewer training tokens than MAPPO, since only the messages downstream of a decision point are regenerated.
 
-The 5-seed run (Table 2 of the paper):
+The main setting (Table 2 of the paper):
 
 | Method | MATH500 | AIME 2025 | CMATH | GSM8K | Avg.† |
 |:-|:-|:-|:-|:-|:-|
@@ -60,27 +60,34 @@ The two installation tiers, data preparation and the GPU path are in [docs/00_ge
 
 ## Reproducing the paper
 
-[c3/utils/paper_train_contract.py](c3/utils/paper_train_contract.py) holds three training recipes, with the settings of Tables 5 and 6 and Appendix B.2 of the paper. [scripts/40_train/paper_train.sh](scripts/40_train/paper_train.sh) trains MAPPO, MAGRPO and C3 under one of them (GPU):
+[c3/utils/paper_train_contract.py](c3/utils/paper_train_contract.py) holds one training recipe per trained table, with the settings of Tables 5 and 6 and Appendix B.2 of the paper. [scripts/40_train/paper_train.sh](scripts/40_train/paper_train.sh) trains the methods of a recipe under its training seeds (GPU):
 
 ```bash
 export PRETRAIN=Qwen/Qwen3-4B-Instruct-2507
-RECIPE=main bash scripts/40_train/paper_train.sh   # Table 2: 2-agent workflow, 512 tokens, training seeds 0 to 4
-RECIPE=long bash scripts/40_train/paper_train.sh   # Table 7: 2-agent workflow, 2048 tokens, training seed 0
-RECIPE=a3   bash scripts/40_train/paper_train.sh   # Table 8: 3-agent workflow, 512 tokens, training seeds 0 to 4
+RECIPE=main          bash scripts/40_train/paper_train.sh   # Table 2: the main setting, MAPPO, MAGRPO and C3
+RECIPE=variants      bash scripts/40_train/paper_train.sh   # Table R1: C3 with its 8 runs arranged or credited differently
+RECIPE=scale_matched bash scripts/40_train/paper_train.sh   # Table R5: MAPPO with C3's advantage scaling against C3
+RECIPE=a3            bash scripts/40_train/paper_train.sh   # Table 8: the main setting on the 3-agent workflow
+RECIPE=long          bash scripts/40_train/paper_train.sh   # Table 7: the long-generation setting
+RECIPE=long_seeds    bash scripts/40_train/paper_train.sh   # Table R4: MAPPO and C3 there under 5 training seeds
 DRY_RUN=1 RECIPE=main bash scripts/40_train/paper_train.sh   # print the command lines, start nothing
 ```
 
-Each trained model is evaluated by [scripts/70_rebuild/final_eval.py](scripts/70_rebuild/final_eval.py) (GPU). On the CPU, `python -m c3.analysis.rebuild.aggregate_5seed` turns the records of the 5-seed runs into Tables 2, 8 and 10, and `python -m c3.analysis.rebuild.aggregate_e2` turns those of the long-generation run into Table 7 and its training-token account.
+The main setting generates up to 512 tokens and trains under seeds 0 to 4; the long-generation setting generates up to 2048.
 
-The measurements of Sections 3 and 4 hold the policy fixed: a driver under [scripts/70_rebuild/](scripts/70_rebuild/) generates the rollouts (GPU), and a module under [c3/analysis/rebuild/](c3/analysis/rebuild/) computes the numbers (CPU).
+Each trained model is evaluated by [scripts/70_rebuild/final_eval.py](scripts/70_rebuild/final_eval.py) (GPU). On the CPU, `python -m c3.analysis.rebuild.aggregate_5seed` turns the records of the main setting into Tables 2, 8, 10, R1, R2, R5 and R7, and `python -m c3.analysis.rebuild.aggregate_e2` turns those of the long-generation setting into Tables 7 and R4 and the training-token account.
+
+The measurements of Sections 3 and 4 and of Appendix B.10 hold the policy fixed: a driver under [scripts/70_rebuild/](scripts/70_rebuild/) generates the rollouts (GPU), and a module under [c3/analysis/rebuild/](c3/analysis/rebuild/) computes the numbers (CPU).
 
 | Measurement | Generation (GPU) | Analysis (CPU) |
 |---|---|---|
 | Split-half reliability of 6 workflows (Table 1, Figures 2 and 3) | `e1_cells.py` | `aggregate_e1` |
 | Signal and noise behind reliability (Table 1 Implied column, Table 3 lower block) | `e1_cells.py` | `e1_signal_noise` |
 | Noise law on the grid of branching factors and continuations (Table 3 upper block) | `e1b_cells.py` | `aggregate_e1b` |
+| Noise law at 16 times the budget (Table R3), and the budgets of Section 3 | `e1_cells.py`, `e1b_cells.py` | `e1b_budget` |
 | Bias of agent ablation (Section 4, Appendix B.6, Table 9) | `e3a_cells.py` | `aggregate_e3a`, `e3a_strata` |
 | Learned critic against C3 (Section 4, Appendix B.7) | `e4_reference_cells.py`; `e4_critic.py` `train` and `score` | `e4_critic.py` `split`, `prepare-reference` and `evaluate` |
+| Credit on a coding and on a search workflow (Appendix B.10, Table R6) | `e6_cells.py` | `aggregate_e6` |
 
 The drivers that emit GPU commands take `--dry-run`. The full command of each experiment, and the table each code name maps to, are in [scripts/70_rebuild/README.md](scripts/70_rebuild/README.md). The repository ships no data, checkpoints or results.
 

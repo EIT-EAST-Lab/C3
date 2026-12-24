@@ -3,11 +3,12 @@
 """Run the final evaluation on one trained policy and write its record.
 
 This is the evaluation the tables of trained models are read off, run after training
-has finished. The defaults are the protocol of the long-generation run (Table 7); the
-5-seed runs (Tables 2 and 8) pass their own task file, `--generate_max_len 512` and
-k = 1 for every suite, see scripts/70_rebuild/README.md. It is `eval_probe.py` with one
-thing added: the number of samples per problem is per suite here, and one evaluation run
-has exactly one sample count, so the suites are split into one run per sample count.
+has finished. The defaults are the protocol of the long-generation setting (Tables 7 and
+R4); the main setting (Tables 2, 8, R1 and R5) passes its own task file,
+`--generate_max_len 512` and k = 1 for every suite, see scripts/70_rebuild/README.md. It
+is `eval_probe.py` with one thing added: the number of samples per problem is per suite
+here, and one evaluation run has exactly one sample count, so the suites are split into
+one run per sample count.
 
 The estimator is avg@k. Every problem is sampled k times, its score is the mean
 of those k rewards, and the accuracy of a suite is the mean of its problem
@@ -28,8 +29,8 @@ file it came from, and runs one evaluation per group through the same path
 
 Decoding: temperature 0.7, top-p 0.8, top-k 20, which is the sampling setting of
 the training rollouts, and a generation cap of 2048 tokens, the cap of the
-long-generation run. A group at k=1 is decoded greedily (temperature 0), where the
-nucleus and top-k cut-offs do not apply; that is how the 5-seed runs are read.
+long-generation setting. A group at k=1 is decoded greedily (temperature 0), where the
+nucleus and top-k cut-offs do not apply; that is how the main setting is read.
 
 What comes out, per suite, in the evaluation record:
 
@@ -250,8 +251,8 @@ def plan_groups(args: argparse.Namespace) -> List[EvalGroup]:
         if args.only and args.only != label:
             continue
 
-        # A single sample per problem is the greedy reading, which is how the
-        # 5-seed runs are evaluated; the sampling profile is for everything else.
+        # A single sample per problem is the greedy reading, which is how the main
+        # setting is evaluated; the sampling profile is for everything else.
         # The profile only picks the directory the artifacts land in, so both
         # numbers are written into the command either way.
         if k == 1:

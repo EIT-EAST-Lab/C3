@@ -83,11 +83,11 @@ These are recommended before a public paper artifact release:
 bash scripts/10_data/prepare_all.sh --out_dir data --strict 1
 ```
 
-2. The command lines of the three training recipes, and of the final evaluation,
+2. The command lines of the training recipes, and of the final evaluation,
 printed without starting anything:
 
 ```bash
-for R in main long a3; do
+for R in $(python -m c3.utils.paper_train_contract recipes); do
   DRY_RUN=1 RECIPE=$R PRETRAIN=Qwen/Qwen3-4B-Instruct-2507 bash scripts/40_train/paper_train.sh
 done
 python scripts/70_rebuild/final_eval.py --policy Qwen/Qwen3-4B-Instruct-2507 --dry-run

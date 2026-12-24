@@ -1,4 +1,4 @@
-"""The paper training contract: the three training recipes of the paper, by name.
+"""The paper training contract: the training recipes of the paper, by name.
 
 The paper is "The Trace Is the State: Unbiased Credit Assignment for LLM Agent
 Teams" (arXiv:2603.06859). Its hyperparameter tables are the authority for
@@ -7,13 +7,25 @@ Table 6 (the settings specific to C3) and the baseline details of Appendix B.2.
 A setting the paper does not state is taken from the configuration of the run
 the paper reports, and its comment says so.
 
-Three recipes, one per trained table of the paper:
+One recipe per trained table of the paper. The first four are the main setting,
+a 512-token generation limit and training seeds 0 to 4; the last two are the
+long-generation setting, a 2048-token limit:
 
-    main   Table 2: the 5-seed run of the 2-agent workflow (Reasoner, Actor).
-    long   Table 7: the long-generation run of the 2-agent workflow, trained
-           once and evaluated five times.
-    a3     Table 8: the 5-seed run of the 3-agent workflow (Reasoner, Actor,
-           Verifier), under the settings of the 2-agent 5-seed run.
+    main           Table 2: MAPPO, MAGRPO and C3 on the 2-agent workflow
+                   (Reasoner, Actor).
+    variants       Table R1: C3 on the 2-agent workflow with the 8 runs of a
+                   question arranged or credited differently.
+    scale_matched  Table R5: MAPPO on the 2-agent workflow with the advantage
+                   scaling of C3, and C3 beside it.
+    a3             Table 8: MAPPO, MAGRPO and C3 on the 3-agent workflow
+                   (Reasoner, Actor, Verifier).
+    long           Table 7: MAPPO, MAGRPO and C3 on the 2-agent workflow, one
+                   training seed, each model evaluated five times.
+    long_seeds     Table R4: MAPPO and C3 of `long` under training seeds 0 to 4.
+
+A recipe names its methods by label. A label is an algorithm of the trainer
+(`--marl_algorithm`), alone or followed by an underscore and a variant: `C3` and
+`C3_1X8` are both trained by `c3`.
 
 `scripts/40_train/paper_train.sh` renders a recipe into the flags of
 `openrlhf.cli.train_ppo_ray`, so a reproduction run is configured by the tables
@@ -27,9 +39,10 @@ Changing a value here changes what this repository claims the paper did.
 The command line of this module is what the training script calls:
 
     python -m c3.utils.paper_train_contract recipes
-    python -m c3.utils.paper_train_contract task  --recipe main
-    python -m c3.utils.paper_train_contract seeds --recipe main
-    python -m c3.utils.paper_train_contract args  --recipe main --method C3
+    python -m c3.utils.paper_train_contract task    --recipe main
+    python -m c3.utils.paper_train_contract seeds   --recipe main
+    python -m c3.utils.paper_train_contract methods --recipe main
+    python -m c3.utils.paper_train_contract args    --recipe main --method C3
 """
 
 from __future__ import annotations
@@ -43,16 +56,6 @@ from typing import Mapping, NamedTuple, Optional, Sequence, Tuple
 #: per training instance. C3 spends them as its fanout tree (Table 6); the two
 #: baselines draw 8 independent full-episode rollouts (Appendix B.2).
 PAPER_TRAIN_BUDGET_B = 8
-
-PAPER_TRAIN_METHODS = ("MAPPO", "MAGRPO", "C3")
-
-PAPER_TRAIN_METHOD_N_SAMPLES = MappingProxyType(
-    {
-        "MAPPO": PAPER_TRAIN_BUDGET_B,
-        "MAGRPO": PAPER_TRAIN_BUDGET_B,
-        "C3": PAPER_TRAIN_BUDGET_B,
-    }
-)
 
 #: The recipe `scripts/40_train/paper_train.sh` runs when RECIPE is not set.
 PAPER_TRAIN_DEFAULT_RECIPE = "main"
@@ -78,8 +81,13 @@ class PaperTrainRecipe(NamedTuple):
     train_seeds: Tuple[int, ...]
     #: Flags every method of the recipe passes, in rendering order.
     shared: Mapping[str, Setting]
-    #: Flags one method passes on top of the shared ones, in rendering order.
+    #: Method label -> the flags it passes on top of the shared ones, in rendering
+    #: order. The labels are in training order.
     per_method: Mapping[str, Mapping[str, Setting]]
+
+    @property
+    def methods(self) -> Tuple[str, ...]:
+        return tuple(self.per_method)
 
 
 def _settings(*items: Tuple[str, Optional[str], str]) -> Mapping[str, Setting]:
@@ -92,7 +100,7 @@ def _settings(*items: Tuple[str, Optional[str], str]) -> Mapping[str, Setting]:
 
 
 # -----------------------------------------------------------------------------
-# The settings all three recipes share
+# The settings every recipe shares
 # -----------------------------------------------------------------------------
 
 #: Table 5 rows that hold for every run of the paper, in rendering order. The
@@ -106,7 +114,9 @@ _SHARED = (
     ("--lr_scheduler", "cosine_with_min_lr", "Table 5, learning rate schedule: cosine"),
     ("--lr_warmup_ratio", "0.03", "Table 5, 3% warmup ratio"),
     ("--train_batch_size", "256", "Table 5, batch size"),
-    ("--rollout_batch_size", "128", "Table 5, rollout batch size"),
+    # The problems of one iteration are --vllm_generate_batch_size below; this flag
+    # enters the trainer's step counts (the KL controller, the dynamic batches).
+    ("--rollout_batch_size", "128", "run configuration"),
     ("--max_epochs", "1", "Table 5, PPO epochs per batch"),
     ("--eps_clip", "0.2", "Table 5, PPO clip ratio"),
     ("--init_kl_coef", "0.01", "Table 5, KL penalty coefficient (init)"),
@@ -125,14 +135,14 @@ _SHARED = (
     ("--eval_temperature", "0.7", "run configuration"),
 )
 
-#: The 5-seed run (Tables 2 and 8), on top of _SHARED.
-_FIVE_SEED = (
-    ("--vllm_generate_batch_size", "128", "Table 5, rollout batch size: the problems of one iteration"),
-    ("--micro_train_batch_size", "64", "Table 5, micro-batch (5-seed run)"),
-    ("--micro_rollout_batch_size", "32", "Table 5, micro-batch (5-seed run)"),
-    ("--train_epochs", "5", "Table 5, passes over the training problems (5-seed run)"),
-    ("--generate_max_len", "512", "Table 5, generation limit (5-seed run)"),
-    ("--eval_every_ratio", "0.05", "Table 5, eval interval (5-seed run)"),
+#: The main setting (Tables 2, 8, R1 and R5), on top of _SHARED.
+_MAIN = (
+    ("--vllm_generate_batch_size", "128", "Table 5, rollout batch size (main)"),
+    ("--micro_train_batch_size", "64", "Table 5, micro-batch (main)"),
+    ("--micro_rollout_batch_size", "32", "Table 5, micro-batch (main)"),
+    ("--train_epochs", "5", "Table 5, passes over the training problems (main)"),
+    ("--generate_max_len", "512", "Table 5, generation limit (main)"),
+    ("--eval_every_ratio", "0.05", "Table 5, evaluation interval (main)"),
     ("--eval_n_samples_per_prompt", "1", "run configuration"),
     ("--use_kl_loss", None, "run configuration: the KL term of Table 5 enters the loss"),
     # Sequence packing with a per-GPU token budget: how the micro-batches of
@@ -143,15 +153,15 @@ _FIVE_SEED = (
     ("--rollout_max_tokens_per_gpu", "32768", "run configuration"),
 )
 
-#: The long-generation run (Table 7), on top of _SHARED.
+#: The long-generation setting (Tables 7 and R4), on top of _SHARED.
 _LONG = (
-    ("--vllm_generate_batch_size", "32", "run configuration, the problems of one iteration"),
-    ("--micro_train_batch_size", "4", "Table 5, micro-batch (long-generation run)"),
-    ("--micro_rollout_batch_size", "8", "Table 5, micro-batch (long-generation run)"),
-    ("--train_epochs", "2", "Table 5, passes over the training problems (long-generation run)"),
-    ("--max_samples", "5000", "Table 5, 5,000 problems per pass (long-generation run)"),
-    ("--generate_max_len", "2048", "Table 5, generation limit (long-generation run)"),
-    ("--eval_every_ratio", "0.25", "Table 5, eval interval (long-generation run)"),
+    ("--vllm_generate_batch_size", "32", "Table 5, rollout batch size (long generation)"),
+    ("--micro_train_batch_size", "4", "Table 5, micro-batch (long generation)"),
+    ("--micro_rollout_batch_size", "8", "Table 5, micro-batch (long generation)"),
+    ("--train_epochs", "2", "Table 5, passes over the training problems (long generation)"),
+    ("--max_samples", "5000", "Table 5, training problems (long generation)"),
+    ("--generate_max_len", "2048", "Table 5, generation limit (long generation)"),
+    ("--eval_every_ratio", "0.25", "Table 5, evaluation interval (long generation)"),
     ("--eval_n_samples_per_prompt", "4", "run configuration"),
     # Table 7 reports MAGRPO's model at step 250 beside its final model, so the
     # step-250 checkpoint has to outlive the run. The trainer runs
@@ -172,47 +182,66 @@ _LONG = (
 # The settings of one method
 # -----------------------------------------------------------------------------
 
-#: Table 6, the C3 credit: the reward-only variant with the leave-one-out
-#: baseline, no critic. The credit is standardized within each question, across
-#: roles, as MAGRPO's advantages are (Appendix B.2 of the ICLR 2027 version).
+#: Table 6, the C3 credit: returns only, no critic. The credit is standardized
+#: within each question, across roles, as MAGRPO's advantages are (Appendix B.2).
 _C3 = (
-    ("--c3_credit_variant", "reward_only", "Table 6, credit variant"),
-    ("--c3_baseline_mode", "loo", "Table 6, baseline mode"),
+    ("--marl_algorithm", "c3", "Appendix B.2"),
+    ("--c3_credit_variant", "reward_only", "Table 6, credit"),
     ("--c3_adv_norm_scope", "question", "Appendix B.2, standardized within each question"),
 )
+#: Table 6: the baseline of an alternative is the mean return of the others.
+_C3_LEAVE_ONE_OUT = (("--c3_baseline_mode", "loo", "Table 6, baseline"),)
+#: Table R1: the return of an alternative enters its own baseline.
+_C3_GROUP_MEAN = (("--c3_baseline_mode", "full_mean", "Table R1, group-mean baseline"),)
 
 #: Table 6: one Reasoner group of n = 2 alternatives, each continued by an Actor
 #: group of 4, so 2 x 4 = 8 = B terminal runs per instance.
-_C3_FANOUT_2A = (("--c3_fanout", "2,4", "Table 6, branching per role (2 x 4 = B)"),)
-
+_C3_TREE_2X4 = (("--c3_fanout", "2,4", "Table 6, branching per role (2 x 4 = B)"),)
+#: Table R1, the other arrangements of the 8 runs. On the 1 x 8 tree the message
+#: of the Reasoner has no alternative to be compared with, and its credit is 0.
+#: 8 x 1 is 8 independent runs: nothing is continued from a shared prefix, and each
+#: role has one group of 8 messages per question.
+_C3_TREE_1X8 = (("--c3_fanout", "1,8", "Table R1, 1 x 8 tree"),)
+_C3_TREE_4X2 = (("--c3_fanout", "4,2", "Table R1, 4 x 2 tree"),)
+_C3_TREE_8X1 = (("--c3_fanout", "8,1", "Table R1, 8 independent runs"),)
 #: The 3-agent workflow adds the Verifier, and the budget stays B = 8; the
 #: per-role split is the configuration of the reported run.
-_C3_FANOUT_3A = (("--c3_fanout", "2,2,2", "run configuration (2 x 2 x 2 = B)"),)
+_C3_TREE_2X2X2 = (("--c3_fanout", "2,2,2", "run configuration (2 x 2 x 2 = B)"),)
 
 #: Appendix B.2 and Table 5: the centralized critic of MAPPO.
 _MAPPO = (
+    ("--marl_algorithm", "mappo", "Appendix B.2"),
     ("--critic_pretrain", "jhu-clsp/mmBERT-base", "Appendix B.2, mmBERT-base, a separate model"),
     ("--critic_learning_rate", "5e-5", "Table 5, learning rate (critic, MAPPO only)"),
-    ("--mappo_normalize_scope", "global", "Appendix B.2"),
-    ("--mappo_token_normalize", None, "Appendix B.2, divided by the token count of the message"),
     ("--mappo_state_max_len", "2560", "Appendix B.2"),
     ("--critic_warmup_steps", "64", "Appendix B.2, critic warmup of 64 steps"),
+)
+#: Appendix B.2: the advantage scaling of MAPPO.
+_MAPPO_SCALING = (
+    ("--mappo_normalize_scope", "global", "Appendix B.2, standardized over the batch"),
+    ("--mappo_token_normalize", None, "Appendix B.2, divided by the token count of the message"),
+)
+#: Table R5: the advantage scaling of C3, for MAPPO.
+_MAPPO_C3_SCALING = (
+    ("--mappo_normalize_scope", "group", "Table R5, standardized within each question"),
+    ("--mappo_no_token_normalize", None, "Table R5, not divided by the message length"),
 )
 
 #: Appendix B.2: the group-relative advantage of MAGRPO, assigned to every token
 #: of a message with no division by the message length.
 _MAGRPO = (
+    ("--marl_algorithm", "magrpo", "Appendix B.2"),
     ("--magrpo_baseline", "group_mean", "Appendix B.2"),
     ("--magrpo_adv_unit", "joint_action", "Appendix B.2"),
 )
 
-#: Per-method settings of the 5-seed run that the paper does not state.
-_MAPPO_FIVE_SEED = (("--critic_train_steps_per_iter", "1", "run configuration"),)
+#: Per-method settings of the main setting that the paper does not state.
+_MAPPO_MAIN = (("--critic_train_steps_per_iter", "1", "run configuration"),)
 #: The C3 advantage is computed by the multi-agent path of the experience maker,
 #: which does not read this flag; with reward_only no critic is built either way.
-_C3_FIVE_SEED = (("--advantage_estimator", "reinforce", "run configuration"),)
+_C3_MAIN = (("--advantage_estimator", "reinforce", "run configuration"),)
 
-#: Per-method settings of the long-generation run that the paper does not state.
+#: Per-method settings of the long-generation setting that the paper does not state.
 #: The log-probability chunk is a memory setting: it splits one forward pass into
 #: row chunks and returns the same numbers, which is what lets the 2048-token
 #: groups of the two baselines fit on an 80 GB card.
@@ -234,8 +263,8 @@ def _recipe(
 ) -> PaperTrainRecipe:
     shared_map = _settings(*shared)
     methods = {}
-    for method in PAPER_TRAIN_METHODS:
-        block = _settings(*per_method.get(method, ()))
+    for method, settings in per_method.items():
+        block = _settings(*settings)
         clash = sorted(set(block) & set(shared_map))
         if clash:
             raise ValueError("recipe %s: %s sets shared flag(s) again: %s" % (name, method, clash))
@@ -256,41 +285,82 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
         "main": _recipe(
             "main",
             "Table 2",
-            "the 5-seed run of the 2-agent workflow, 512-token generation limit",
+            "the main setting on the 2-agent workflow, 512-token generation limit",
             "configs/tasks/math_5seed.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _FIVE_SEED,
+            _SHARED + _MAIN,
             {
-                "C3": _C3 + _C3_FANOUT_2A + _C3_FIVE_SEED,
-                "MAPPO": _MAPPO + _MAPPO_FIVE_SEED,
+                "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_MAIN,
                 "MAGRPO": _MAGRPO,
+                "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X4 + _C3_MAIN,
             },
         ),
-        "long": _recipe(
-            "long",
-            "Table 7",
-            "the long-generation run of the 2-agent workflow, 2048-token generation limit, "
-            "one trained model per method evaluated five times",
-            "configs/tasks/math.yaml",
-            (0,),
-            _SHARED + _LONG,
+        "variants": _recipe(
+            "variants",
+            "Table R1",
+            "C3 in the main setting on the 2-agent workflow, with the 8 runs of a question "
+            "arranged or credited differently",
+            "configs/tasks/math_5seed.yaml",
+            (0, 1, 2, 3, 4),
+            _SHARED + _MAIN,
             {
-                "C3": _C3 + _C3_FANOUT_2A,
-                "MAPPO": _MAPPO + _MAPPO_LONG,
-                "MAGRPO": _MAGRPO + _MAGRPO_LONG,
+                "C3_1X8": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_1X8 + _C3_MAIN,
+                "C3_4X2": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_4X2 + _C3_MAIN,
+                "C3_GRPMEAN": _C3 + _C3_GROUP_MEAN + _C3_TREE_2X4 + _C3_MAIN,
+                "C3_8X1": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_8X1 + _C3_MAIN,
+            },
+        ),
+        "scale_matched": _recipe(
+            "scale_matched",
+            "Table R5",
+            "the main setting on the 2-agent workflow, MAPPO with the advantage scaling of C3 "
+            "against C3",
+            "configs/tasks/math_5seed.yaml",
+            (0, 1, 2, 3, 4),
+            _SHARED + _MAIN,
+            {
+                "MAPPO_C3SCALE": _MAPPO + _MAPPO_C3_SCALING + _MAPPO_MAIN,
+                "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X4 + _C3_MAIN,
             },
         ),
         "a3": _recipe(
             "a3",
             "Table 8",
-            "the 5-seed run of the 3-agent workflow, under the settings of the 2-agent 5-seed run",
+            "the main setting on the 3-agent workflow",
             "configs/tasks/math_5seed_a3.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _FIVE_SEED,
+            _SHARED + _MAIN,
             {
-                "C3": _C3 + _C3_FANOUT_3A + _C3_FIVE_SEED,
-                "MAPPO": _MAPPO + _MAPPO_FIVE_SEED,
+                "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_MAIN,
                 "MAGRPO": _MAGRPO,
+                "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X2X2 + _C3_MAIN,
+            },
+        ),
+        "long": _recipe(
+            "long",
+            "Table 7",
+            "the long-generation setting on the 2-agent workflow, 2048-token generation limit, "
+            "one trained model per method evaluated five times",
+            "configs/tasks/math.yaml",
+            (0,),
+            _SHARED + _LONG,
+            {
+                "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_LONG,
+                "MAGRPO": _MAGRPO + _MAGRPO_LONG,
+                "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X4,
+            },
+        ),
+        "long_seeds": _recipe(
+            "long_seeds",
+            "Table R4",
+            "the long-generation setting on the 2-agent workflow, MAPPO and C3 under 5 training "
+            "seeds, each model evaluated five times",
+            "configs/tasks/math.yaml",
+            (0, 1, 2, 3, 4),
+            _SHARED + _LONG,
+            {
+                "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_LONG,
+                "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X4,
             },
         ),
     }
@@ -311,22 +381,13 @@ def get_paper_train_recipe(name: Optional[str] = None) -> PaperTrainRecipe:
         raise KeyError(f"Unknown paper training recipe {name!r}. Expected one of: {supported}") from exc
 
 
-def _method_key(method: str) -> str:
-    key = str(method or "").strip().upper()
-    if key not in PAPER_TRAIN_METHOD_N_SAMPLES:
-        supported = ", ".join(PAPER_TRAIN_METHOD_N_SAMPLES.keys())
-        raise KeyError(f"Unsupported paper training method {method!r}. Expected one of: {supported}")
-    return key
-
-
-def get_paper_train_n_samples(method: str) -> int:
-    return int(PAPER_TRAIN_METHOD_N_SAMPLES[_method_key(method)])
-
-
 def paper_train_settings(recipe: Optional[str], method: str) -> Mapping[str, Setting]:
     """Every flag one (recipe, method) run passes: the shared block, then the method's."""
     r = get_paper_train_recipe(recipe)
-    key = _method_key(method)
+    key = str(method or "").strip().upper()
+    if key not in r.per_method:
+        supported = ", ".join(r.methods)
+        raise KeyError(f"The recipe {r.name} does not train {method!r}. Expected one of: {supported}")
     merged = dict(r.shared)
     merged.update(r.per_method[key])
     return MappingProxyType(merged)
@@ -361,7 +422,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prog="python -m c3.utils.paper_train_contract",
         description="Print one piece of a paper training recipe.",
     )
-    ap.add_argument("what", choices=("recipes", "task", "seeds", "args"))
+    ap.add_argument("what", choices=("recipes", "task", "seeds", "methods", "args"))
     ap.add_argument("--recipe", default=PAPER_TRAIN_DEFAULT_RECIPE)
     ap.add_argument("--method", default="")
     args = ap.parse_args(argv)
@@ -375,6 +436,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(recipe.task_yaml)
         elif args.what == "seeds":
             print(" ".join(str(s) for s in recipe.train_seeds))
+        elif args.what == "methods":
+            print(" ".join(recipe.methods))
         else:
             print(render_paper_train_args(recipe.name, args.method))
     except KeyError as exc:

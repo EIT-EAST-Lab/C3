@@ -7,23 +7,29 @@ set -euo pipefail
 # (arXiv:2603.06859, "The Trace Is the State: Unbiased Credit Assignment for
 # LLM Agent Teams"). RECIPE picks which trained table to reproduce:
 #
-#   RECIPE=main  Table 2: the 5-seed run, 2-agent workflow (Reasoner, Actor),
-#                512-token generation limit, training seeds 0..4 (default)
-#   RECIPE=long  Table 7: the long-generation run, 2-agent workflow,
-#                2048-token generation limit, one training seed
-#   RECIPE=a3    Table 8: the 5-seed run, 3-agent workflow (Reasoner, Actor,
-#                Verifier), training seeds 0..4
+#   RECIPE=main           Table 2: MAPPO, MAGRPO and C3 in the main setting,
+#                         2-agent workflow (Reasoner, Actor), 512-token
+#                         generation limit, training seeds 0..4 (default)
+#   RECIPE=variants       Table R1: C3 in the main setting with the 8 runs of a
+#                         question arranged or credited differently, seeds 0..4
+#   RECIPE=scale_matched  Table R5: MAPPO in the main setting with the advantage
+#                         scaling of C3, and C3 beside it, seeds 0..4
+#   RECIPE=a3             Table 8: the main setting on the 3-agent workflow
+#                         (Reasoner, Actor, Verifier), seeds 0..4
+#   RECIPE=long           Table 7: the long-generation setting, 2-agent workflow,
+#                         2048-token generation limit, one training seed
+#   RECIPE=long_seeds     Table R4: MAPPO and C3 in the long-generation setting,
+#                         seeds 0..4
 #
-# Every recipe trains the three methods the paper compares: MAPPO, MAGRPO and
-# C3, on the math task of the recipe. The hyperparameters are not written here:
-# they are rendered per (recipe, method) from c3/utils/paper_train_contract.py,
-# which is this repository's copy of Tables 5 and 6 and of Appendix B.2, so a
-# run follows the tables instead of the trainer's argparse defaults.
+# The methods, the training seeds and the hyperparameters are not written here:
+# they come from c3/utils/paper_train_contract.py, which is this repository's
+# copy of Tables 5 and 6 and of Appendix B.2, so a run follows the tables instead
+# of the trainer's argparse defaults.
 #
 # Environment
 #   PRETRAIN    base model, a HuggingFace id or a local HF directory; the paper
 #               trains Qwen/Qwen3-4B-Instruct-2507 (required)
-#   RECIPE      main | long | a3 (default: main)
+#   RECIPE      one of the names above (default: main)
 #   DRY_RUN     1 prints the final command line of every run and starts none
 #   PYTHON_BIN  Python executable (default: python)
 #   EXTRA_ARGS  extra trainer flags appended to every run, for the hardware
@@ -99,9 +105,11 @@ _contract() {
 TASK_YAML="$(_contract task --recipe "$RECIPE")"
 SEEDS_LINE="$(_contract seeds --recipe "$RECIPE")"
 read -r -a SEEDS <<< "$SEEDS_LINE"
+METHODS_LINE="$(_contract methods --recipe "$RECIPE")"
+read -r -a METHODS <<< "$METHODS_LINE"
 _require_file "$TASK_YAML"
-if [[ ${#SEEDS[@]} -eq 0 ]]; then
-  echo "ERROR: recipe ${RECIPE} lists no training seed" >&2
+if [[ ${#SEEDS[@]} -eq 0 || ${#METHODS[@]} -eq 0 ]]; then
+  echo "ERROR: recipe ${RECIPE} lists no training seed or no method" >&2
   exit 1
 fi
 
@@ -113,18 +121,18 @@ if [[ "$DRY_RUN" != "1" ]]; then
 fi
 
 run_one() {
-  local alg="$1" seed="$2"
-  local run_id="paper_${RECIPE}_${alg}_math_seed${seed}"
+  local method="$1" seed="$2"
+  local run_id="paper_${RECIPE}_${method}_math_seed${seed}"
   local run_dir="${CKPT_ROOT}/_runs/${run_id}"
   local final_hf="${run_dir}/final_hf"
   local recipe_args_line
   local -a recipe_args=()
   local -a cmd=()
 
-  recipe_args_line="$(_contract args --recipe "$RECIPE" --method "$alg")"
+  recipe_args_line="$(_contract args --recipe "$RECIPE" --method "$method")"
   read -r -a recipe_args <<< "$recipe_args_line"
   if [[ ${#recipe_args[@]} -eq 0 ]]; then
-    echo "ERROR: the paper training recipe ${RECIPE} rendered empty for ${alg}" >&2
+    echo "ERROR: the paper training recipe ${RECIPE} rendered empty for ${method}" >&2
     echo "       Expected flags from c3/utils/paper_train_contract.py" >&2
     exit 1
   fi
@@ -132,7 +140,6 @@ run_one() {
   cmd=(
     "$PYTHON_BIN" -m openrlhf.cli.train_ppo_ray
     --c3_task "$TASK_YAML"
-    --marl_algorithm "${alg,,}"
     --pretrain "$PRETRAIN"
     --seed "$seed"
     "${recipe_args[@]}"
@@ -146,7 +153,7 @@ run_one() {
   )
 
   if [[ "$DRY_RUN" == "1" ]]; then
-    echo "# recipe=${RECIPE} alg=${alg} seed=${seed}"
+    echo "# recipe=${RECIPE} method=${method} seed=${seed}"
     printf '%q ' "${cmd[@]}"
     printf '\n'
     return 0
@@ -158,7 +165,7 @@ run_one() {
     exit 1
   fi
 
-  echo "[paper_train] RUN recipe=${RECIPE} alg=${alg} seed=${seed}" >&2
+  echo "[paper_train] RUN recipe=${RECIPE} method=${method} seed=${seed}" >&2
   echo "[paper_train]   run_id=${run_id}" >&2
   echo "[paper_train]   run_dir=${run_dir}" >&2
   echo "[paper_train]   final_hf=${final_hf}" >&2
@@ -171,11 +178,9 @@ run_one() {
   fi
 }
 
-METHODS=(MAPPO MAGRPO C3)
-
-for alg in "${METHODS[@]}"; do
+for method in "${METHODS[@]}"; do
   for seed in "${SEEDS[@]}"; do
-    run_one "$alg" "$seed"
+    run_one "$method" "$seed"
   done
 done
 

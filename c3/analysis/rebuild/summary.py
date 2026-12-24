@@ -37,6 +37,7 @@ import math
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 __all__ = [
@@ -46,7 +47,8 @@ __all__ = [
     "git_sha",
     "key_refusal",
     "RESERVED_TOP_LEVEL",
-    "RESULTS_KEYS_V3",
+    "RESULTS_KEYS",
+    "DEFAULT_MANIFEST",
     "MANIFEST_HELP",
     "build_summary",
     "write_summary",
@@ -54,18 +56,16 @@ __all__ = [
 
 
 #: The keys the paper (arXiv:2603.06859) prints, one entry per key with its
-#: unit and the tables, figures or sections it appears in, and no value. Its
-#: shape is the manifest's (key -> entry with a `unit`), so it can be passed as
-#: `--manifest` as it is: an aggregation then writes the keys of the paper and
-#: refuses the rest.
-RESULTS_KEYS_V3 = "configs/results_keys_v3.json"
+#: unit and the tables, figures or sections it appears in, and no value. Every
+#: aggregation takes it as its `--manifest` unless told otherwise, and then writes
+#: the keys of the paper and refuses the rest.
+RESULTS_KEYS = "configs/results_keys.json"
+DEFAULT_MANIFEST = str(Path(__file__).resolve().parents[3] / RESULTS_KEYS)
 
 #: The `--manifest` help text every aggregation shares.
 MANIFEST_HELP = (
-    "the results manifest: a JSON object of key -> entry with a unit, which decides the keys "
-    "this script may write. No manifest ships with the repository; %s lists the keys of the "
-    "paper with their units and tables, and no values, and is accepted here as it is"
-    % RESULTS_KEYS_V3
+    "a JSON object of key -> entry with a unit, which decides the keys this script may write "
+    "(default: %s, the keys the paper prints, with their units and tables and no values)" % RESULTS_KEYS
 )
 
 
@@ -105,7 +105,7 @@ def format_p(p: Optional[float]) -> Optional[str]:
 
 
 def load_manifest(path: str) -> Dict[str, Dict[str, Any]]:
-    """Load `configs/results_keys_v3.json`: a flat mapping key -> entry."""
+    """Load a manifest: a flat mapping key -> entry."""
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     if not isinstance(data, dict):

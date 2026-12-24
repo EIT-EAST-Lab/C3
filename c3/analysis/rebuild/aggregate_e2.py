@@ -2,14 +2,17 @@
 """
 E2 aggregation: scan the training arms, write results/E2/summary.json.
 
-    python -m c3.analysis.rebuild.aggregate_e2 \
-        --results results/E2 --manifest configs/results_keys_v3.json --out summary.json
+    python -m c3.analysis.rebuild.aggregate_e2 --results results/E2 --out summary.json
 
 Directory layout:
 
     <results>/<arm>/<method>/train_s<k>/eval_s<j>/final_eval_record.json
     <results>/<arm>/<method>/train_s<k>/{run_config.json, compute.json, budget_ledger.jsonl,
                                          train.log, eval_during_train.jsonl.metrics.jsonl}
+
+The arm `a2_4b` is Table 7, the runs of `RECIPE=long` with one training seed per
+method. The arm `a2_4b_seeds` is Table R4, the runs of `RECIPE=long_seeds`: MAPPO
+and C3 under 5 training seeds.
 
 One record per evaluation run, written by `scripts/70_rebuild/final_eval.py`
 (schema `c3.final_eval.record/1`). Its `suites` map carries `accuracy` as a
@@ -89,8 +92,7 @@ either way, and neither state is an error.
 
 What this script does not write
 -------------------------------
-- Verdict keys (`E2.*.paired`, `E2.a2_code.margin`); `summary.key_refusal`
-  refuses the unit mechanically.
+- Verdict keys; `summary.key_refusal` refuses the unit mechanically.
 - In interim mode, `*.ci_lo`, `*.ci_hi`, `*.p` and `*.p_holm`. See above.
 - Every compute key but `E2.<arm>.compute.<method>.train_tokens_M` and
   `.wall_clock_h`: `train_tokens_M` is `totals.total_tokens_M`, prompt plus generated,
@@ -174,7 +176,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 #: Arm directory names, which are also the arm segment of every key.
-ARMS = ("a2_4b", "a3_4b", "a2_m2", "a3_m2", "a2_code")
+ARMS = ("a2_4b", "a2_4b_seeds")
 
 #: Method directory names, which are also the method segment of every key.
 METHODS = ("sft", "mappo", "magrpo", "c3")
@@ -223,8 +225,6 @@ BENCH_SUITES = {
     "aime": "AIME",
     "gsm8k": "GSM8K-test",
     "cmath": "CMATH-test",
-    "mbppplus": "MBPP+",
-    "mbpptest": "MBPP-test",
 }
 
 #: The same table read the other way, for the monitoring curve: the suite name
@@ -1305,7 +1305,7 @@ def _write_strongest(gate: "ManifestGate", arm: str, mode: str,
         return
     gate.add("E2.%s.strongest_baseline.name" % arm, METHOD_NAMES[best],
              n=cell.n, source=cell.sources,
-             note=_note(mode, "highest MATH500 mean among MAPPO, MAGRPO and CCPO"))
+             note=_note(mode, "the higher MATH500 mean of MAPPO and MAGRPO"))
     gate.add("E2.%s.math500.best.mean" % arm, cell.mean, n=cell.n, source=cell.sources,
              note=_note(mode, "the MATH500 mean of %s" % METHOD_NAMES[best]))
     if cell.std is not None:

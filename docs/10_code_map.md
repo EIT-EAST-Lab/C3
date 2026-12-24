@@ -20,9 +20,9 @@ This document is a quick navigation guide to the repository. It is intentionally
 | [scripts/10_data/](../scripts/10_data) | dataset download, canonicalization, SHA256 verification | no |
 | [scripts/20_models/](../scripts/20_models) | base model pre-download | no |
 | [scripts/30_smoke/](../scripts/30_smoke) | wiring smoke test and reproduction preflight | no |
-| [scripts/40_train/](../scripts/40_train) | the paper's training recipes (`RECIPE` is `main`, `long` or `a3`) | yes |
+| [scripts/40_train/](../scripts/40_train) | the paper's training recipes (`RECIPE` is `main`, `variants`, `scale_matched`, `a3`, `long` or `long_seeds`) | yes |
 | [scripts/50_eval/](../scripts/50_eval) | the evaluation runner that `final_eval.py` and `eval_probe.py` call | yes |
-| [scripts/70_rebuild/](../scripts/70_rebuild) | the experiments of the paper: the measurement cells of Sections 3 and 4 (E1, E1b, E3a), the critic comparison (E4), the start-accuracy probe, and the final evaluation; its README maps each code name to the paper's tables | yes |
+| [scripts/70_rebuild/](../scripts/70_rebuild) | the experiments of the paper: the measurement cells of Sections 3 and 4 (E1, E1b, E3a) and of Appendix B.10 (E6), the critic comparison (E4), the start-accuracy probe, and the final evaluation; its README maps each code name to the paper's tables | yes |
 | [scripts/90_audit/](../scripts/90_audit) | release audit and local release gate | no |
 | [scripts/_lib/](../scripts/_lib) | shared shell helpers, sourced rather than executed | no |
 
@@ -101,7 +101,7 @@ reads the credit off the returns of the continuations. The two other variants,
 `value_assisted` and `value_only`, add a learned Q-critic; they are optional and
 no table of the paper uses them.
 
-## The measurements of Sections 3 and 4
+## The measurements of the paper
 
 These files measure the credit estimator itself, with the policy held fixed;
 none of them is on the training path, and none of them changes it.
@@ -122,9 +122,10 @@ records a source file by its path from the last `results` directory, so the
 | [scripts/70_rebuild/e3a_cells.py](../scripts/70_rebuild/e3a_cells.py) | Emit, and optionally run, the bucket-generation cells of the E3a bias map | yes, except `--dry-run` |
 | [scripts/70_rebuild/e4_critic.py](../scripts/70_rebuild/e4_critic.py) | E4, the learned-critic comparison: held-out split, reference preparation, critic sweep and refit, scoring, and the rank-correlation evaluation | `train` and `score` only |
 | [scripts/70_rebuild/e4_reference_cells.py](../scripts/70_rebuild/e4_reference_cells.py) | Emit, and optionally run, the 16-continuation reference cells E4 is scored against | yes, except `--dry-run` |
+| [scripts/70_rebuild/e6_cells.py](../scripts/70_rebuild/e6_cells.py) | Emit, and optionally run, the cells of E6, credit on the coding and the search workflow: two continuation seeds and a 16-continuation reference per measured role | yes, except `--dry-run` |
 | [scripts/70_rebuild/export_tag_hf.py](../scripts/70_rebuild/export_tag_hf.py) | Write one DeepSpeed checkpoint tag out as a Hugging Face model directory, so an earlier step can be evaluated like a final model | no, it runs on the CPU |
 | [scripts/70_rebuild/eval_probe.py](../scripts/70_rebuild/eval_probe.py) | Measure the start accuracy of a base model on the candidate benchmarks | yes, except `--dry-run` and `--summarize_only` |
-| [scripts/70_rebuild/final_eval.py](../scripts/70_rebuild/final_eval.py) | The final evaluation of a trained model, which Tables 2, 7 and 8 are read off: avg@k with k fixed per suite | yes, except `--dry-run` and `--summarize_only` |
+| [scripts/70_rebuild/final_eval.py](../scripts/70_rebuild/final_eval.py) | The final evaluation of a trained model, which every trained table is read off: avg@k with k fixed per suite | yes, except `--dry-run` and `--summarize_only` |
 
 ### Replay and analysis modules
 
@@ -132,7 +133,7 @@ records a source file by its path from the last `results` directory, so the
 |---|---|
 | [c3/analysis/replay_batched.py](../c3/analysis/replay_batched.py) | How a bucket is generated: alternatives, replays, returns and the seed of every generation. All buckets of a call that need a generation at the same stage reach the policy in one `sample_many` call; `ReplayRunner.run_bucket` is the same code with one bucket |
 | [c3/analysis/rebuild/\_\_init\_\_.py](../c3/analysis/rebuild/__init__.py) | Empty package marker; the file has no docstring |
-| [c3/analysis/rebuild/pool_ids.py](../c3/analysis/rebuild/pool_ids.py) | The question pools: the id of a prepared row (the id it carries, or the first 16 hexadecimal characters of the SHA256 of its `input`), the id lists, and the rows a list names. The preparation scripts and `question_pool.py` both call it |
+| [c3/analysis/rebuild/pool_ids.py](../c3/analysis/rebuild/pool_ids.py) | The question pools: the id of a prepared row (the id it carries, or the first 16 hexadecimal characters of the SHA256 of its `input`), the id lists, the counts of the probe behind a list, and the rows a list names. The preparation scripts, `question_pool.py` and the aggregations call it |
 | [c3/analysis/rebuild/splithalf.py](../c3/analysis/rebuild/splithalf.py) | Split-half reliability of within-group credit, per group and per cell |
 | [c3/analysis/rebuild/noise_law.py](../c3/analysis/rebuild/noise_law.py) | E1b: measured against predicted estimator noise of the leave-one-out advantage |
 | [c3/analysis/rebuild/e1_signal_noise.py](../c3/analysis/rebuild/e1_signal_noise.py) | E1: the signal and noise behind split-half reliability, the reliability S / (S + 2N) they imply, and the same reading with Pearson |
@@ -141,11 +142,13 @@ records a source file by its path from the last `results` directory, so the
 | [c3/analysis/rebuild/summary.py](../c3/analysis/rebuild/summary.py) | The single writer of an experiment's `summary.json` |
 | [c3/analysis/rebuild/aggregate_e1.py](../c3/analysis/rebuild/aggregate_e1.py) | E1 aggregation: scan the reliability cells, write the E1 `summary.json` |
 | [c3/analysis/rebuild/aggregate_e1b.py](../c3/analysis/rebuild/aggregate_e1b.py) | E1b aggregation: the noise-law grid |
-| [c3/analysis/rebuild/aggregate_e2.py](../c3/analysis/rebuild/aggregate_e2.py) | E2 aggregation: the training arms, under one training seed or five |
+| [c3/analysis/rebuild/e1b_budget.py](../c3/analysis/rebuild/e1b_budget.py) | E1b: the noise law across budgets, Table R3 and the budgets of Section 3 |
+| [c3/analysis/rebuild/aggregate_e2.py](../c3/analysis/rebuild/aggregate_e2.py) | E2 aggregation: the long-generation setting, under one training seed (Table 7) or five (Table R4) |
 | [c3/analysis/rebuild/e2_tokens.py](../c3/analysis/rebuild/e2_tokens.py) | E2: the training-token account of a run, read from its trainer log and budget ledger |
 | [c3/analysis/rebuild/e2_curves.py](../c3/analysis/rebuild/e2_curves.py) | E2: the monitoring curve of a run, from the in-training evaluation |
-| [c3/analysis/rebuild/aggregate_5seed.py](../c3/analysis/rebuild/aggregate_5seed.py) | The 5-seed runs: Tables 2 and 8 (mean and standard deviation over training seeds) and the Holm-corrected paired test of Table 10 |
-| [configs/results_keys_v3.json](../configs/results_keys_v3.json) | The result keys the paper prints, with unit and table, no values; accepted as `--manifest` by every aggregation |
+| [c3/analysis/rebuild/aggregate_5seed.py](../c3/analysis/rebuild/aggregate_5seed.py) | The main setting: the means over training seeds of Tables 2, 8 and R1, and the paired differences of Tables 10, R2, R5 and R7 |
+| [c3/analysis/rebuild/aggregate_e6.py](../c3/analysis/rebuild/aggregate_e6.py) | E6 aggregation: credit on the coding and the search workflow, Table R6 |
+| [configs/results_keys.json](../configs/results_keys.json) | The result keys the paper prints, with unit and table, no values; the default `--manifest` of every aggregation |
 | [c3/analysis/rebuild/aggregate_e3a.py](../c3/analysis/rebuild/aggregate_e3a.py) | Command line aggregation for E3a, the ablation bias map |
 | [c3/analysis/rebuild/e3a_strata.py](../c3/analysis/rebuild/e3a_strata.py) | E3a: the bias of the two high-influence strata, checked a second time with plain numpy |
 
@@ -168,9 +171,9 @@ unless the row says otherwise. The role graph column is read off the role file's
 | [configs/tasks/search.yaml](../configs/tasks/search.yaml), the search workflow of Appendix B.10 on HotpotQA; the two searchers call the search tool | [roles_trio.json](../configs/roles/search/roles_trio.json) | searcher_a, searcher_b, answerer |
 | [configs/tasks/math_eval_probe.yaml](../configs/tasks/math_eval_probe.yaml), start-accuracy probe over the candidate benchmarks, evaluation only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
 | [configs/tasks/math_final_eval.yaml](../configs/tasks/math_final_eval.yaml), the final evaluation after training, evaluation only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
-| [configs/tasks/math_5seed.yaml](../configs/tasks/math_5seed.yaml), training task of the 5-seed run (`RECIPE=main`), MATH-train only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
-| [configs/tasks/math_5seed_a3.yaml](../configs/tasks/math_5seed_a3.yaml), training task of the 3-agent 5-seed run (`RECIPE=a3`), MATH-train only | [roles_trio.json](../configs/roles/math/roles_trio.json) | reasoner, actor, verifier |
-| [configs/tasks/math_final_eval_a3.yaml](../configs/tasks/math_final_eval_a3.yaml), evaluation of the 3-agent 5-seed run on the four benchmarks of Table 8, evaluation only | [roles_trio.json](../configs/roles/math/roles_trio.json) | reasoner, actor, verifier |
+| [configs/tasks/math_5seed.yaml](../configs/tasks/math_5seed.yaml), training task of the main setting on the 2-agent workflow, MATH-train only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
+| [configs/tasks/math_5seed_a3.yaml](../configs/tasks/math_5seed_a3.yaml), training task of the main setting on the 3-agent workflow (`RECIPE=a3`), MATH-train only | [roles_trio.json](../configs/roles/math/roles_trio.json) | reasoner, actor, verifier |
+| [configs/tasks/math_final_eval_a3.yaml](../configs/tasks/math_final_eval_a3.yaml), evaluation of the 3-agent models on the four benchmarks of Table 8, evaluation only | [roles_trio.json](../configs/roles/math/roles_trio.json) | reasoner, actor, verifier |
 
 ### The test suite
 
@@ -186,7 +189,7 @@ missing from this table.
 | [tests/contract/test_prepare_data_gates.py](../tests/contract/test_prepare_data_gates.py) | The write door of both preparation scripts, the MBPP+ differential row, and MATH-train's two reductions |
 | [tests/contract/test_prepare_math_gate.py](../tests/contract/test_prepare_math_gate.py) | The data-prep write door refuses rows without an answer, and CMATH's `golden` column is read |
 | [tests/contract/test_prepare_math_pool.py](../tests/contract/test_prepare_math_pool.py) | The MATH test-split builder, the row-id rule, the id lists, and the three question pools as the preparation scripts write them |
-| [tests/contract/test_release_contracts.py](../tests/contract/test_release_contracts.py) | The three paper training recipes in executable form, the budget ledger and the context-key hash |
+| [tests/contract/test_release_contracts.py](../tests/contract/test_release_contracts.py) | The paper training recipes in executable form, the budget ledger and the context-key hash |
 | [tests/contract/test_release_surface.py](../tests/contract/test_release_surface.py) | The public release surface: tracked scripts, documentation links, prose, workflows, and every intra-repository import |
 | [tests/mechanism/test_credit_mechanism.py](../tests/mechanism/test_credit_mechanism.py) | The paper's counterfactual credit assignment on CPU (skipped without torch) |
 | [tests/mechanism/test_credit_standardization.py](../tests/mechanism/test_credit_standardization.py) | How the advantages of C3 are standardized before the policy loss, within each question as in the paper or within each decision point |
@@ -197,23 +200,25 @@ missing from this table.
 | [tests/unit/test_ds_config_offload.py](../tests/unit/test_ds_config_offload.py) | The DeepSpeed training config under an optimizer offload: the key that lets a non-DeepSpeed CPU optimizer offload, and the switch that puts the optimizer states on the CPU |
 | [tests/unit/test_e2_curves.py](../tests/unit/test_e2_curves.py) | The E2 monitoring curve: a point in percent, the problem count recovered from the per-problem dump, and the two absences it reports instead of filling |
 | [tests/unit/test_e2_tokens.py](../tests/unit/test_e2_tokens.py) | The E2 token account: one status line taken apart, the totals as products of the two recorded means, and the steps left out rather than guessed |
-| [tests/unit/test_eval_method_labels.py](../tests/unit/test_eval_method_labels.py) | What a method label may be along the evaluation path: a checkpoint label is evaluated as the method it is a checkpoint of, and a label that is not a method still falls through |
+| [tests/unit/test_eval_method_labels.py](../tests/unit/test_eval_method_labels.py) | What a method label may be along the evaluation path: the label of a variant or of a checkpoint is evaluated as the algorithm it starts with, and a label that names none still falls through |
 | [tests/unit/test_logprob_chunking.py](../tests/unit/test_logprob_chunking.py) | The row chunking of the experience-phase log-probability forwards: the switch both forwards read, the packed-sequence guard, the batch-layer weight move, and that a chunked pass returns what one call returns |
 | [tests/unit/test_math_answer_scoring.py](../tests/unit/test_math_answer_scoring.py) | Scoring a math answer: the answer text is parsed and never executed, what the parser accepts, the numeric tolerance, and the refusal to score without the packages the task asks for |
 | [tests/unit/test_prompt_render.py](../tests/unit/test_prompt_render.py) | The role prompt renderer, including an unmatched brace left as it stands |
-| [tests/unit/test_rebuild_5seed_tasks.py](../tests/unit/test_rebuild_5seed_tasks.py) | The 5-seed task files, and a 3-agent model evaluated by `final_eval.py` and read into Table 8 |
-| [tests/unit/test_rebuild_aggregate_5seed.py](../tests/unit/test_rebuild_aggregate_5seed.py) | The 5-seed aggregation on synthetic records: means, standard deviations, the average column, the paired test and Holm checked against scipy |
+| [tests/unit/test_rebuild_5seed_tasks.py](../tests/unit/test_rebuild_5seed_tasks.py) | The task files of the main setting, and a 3-agent model evaluated by `final_eval.py` and read into Table 8 |
+| [tests/unit/test_rebuild_aggregate_5seed.py](../tests/unit/test_rebuild_aggregate_5seed.py) | The aggregation of the main setting on synthetic records: means, the average column, every table of paired differences against scipy, Holm by hand, a diverged model, and the keys of the paper it writes |
 | [tests/unit/test_rebuild_aggregate_e2.py](../tests/unit/test_rebuild_aggregate_e2.py) | The E2 aggregation and the two replication units it has to tell apart |
 | [tests/unit/test_rebuild_bias_map.py](../tests/unit/test_rebuild_bias_map.py) | The influence estimator and the E3a bias map |
 | [tests/unit/test_rebuild_context_scope.py](../tests/unit/test_rebuild_context_scope.py) | The generation-time context scope |
 | [tests/unit/test_rebuild_e1_cells.py](../tests/unit/test_rebuild_e1_cells.py) | The E1 cell driver and the bucket meta injection |
 | [tests/unit/test_rebuild_e1_signal_noise.py](../tests/unit/test_rebuild_e1_signal_noise.py) | The signal and noise decomposition of the E1 cells, the reliability it implies, and the measured one in its Spearman and Pearson readings |
+| [tests/unit/test_rebuild_e1b_budget.py](../tests/unit/test_rebuild_e1b_budget.py) | The noise law across budgets: its formulas by hand, the agreement of two seeds against numpy and against the law on synthetic data, and the keys of Table R3 |
 | [tests/unit/test_rebuild_e1b_cells.py](../tests/unit/test_rebuild_e1b_cells.py) | The E1b grid driver: grid size, seeds, the reuse of seed A's alternatives by seed B, and the layout the aggregation reads |
 | [tests/unit/test_rebuild_e1b_reuse.py](../tests/unit/test_rebuild_e1b_reuse.py) | Reusing the alternatives of an earlier run |
 | [tests/unit/test_rebuild_e3a.py](../tests/unit/test_rebuild_e3a.py) | The E3a null action injection |
 | [tests/unit/test_rebuild_e3a_strata.py](../tests/unit/test_rebuild_e3a_strata.py) | The stratified E3a bias and its numpy recheck |
 | [tests/unit/test_rebuild_e4_critic.py](../tests/unit/test_rebuild_e4_critic.py) | The E4 critic comparison on synthetic cells: the held-out split, the reference preparation, the training orchestration with the model parts faked, and the evaluation |
 | [tests/unit/test_rebuild_e4_reference_cells.py](../tests/unit/test_rebuild_e4_reference_cells.py) | The E4 reference cell driver: replay count, replay seeds, the refusal of the cell's own seed, and the output layout |
+| [tests/unit/test_rebuild_e6.py](../tests/unit/test_rebuild_e6.py) | Credit on code and on search: the eight cells of Table R6 the driver emits, and their aggregation, the held-out rule and the reference correlation included |
 | [tests/unit/test_rebuild_eval_probe.py](../tests/unit/test_rebuild_eval_probe.py) | The start-accuracy probe and the candidate benchmark builders |
 | [tests/unit/test_rebuild_export_tag_hf.py](../tests/unit/test_rebuild_export_tag_hf.py) | One checkpoint tag written out as a model directory: which key prefix the saved actor carries, what counts as a clean load, and the distance from the base snapshot that says the trained weights really landed |
 | [tests/unit/test_rebuild_final_eval.py](../tests/unit/test_rebuild_final_eval.py) | The final evaluation: grouping by sample count, the generated per-group task file, avg@k, the boxed rate, the AIME merge, and what keeps a record from being `ok` |
@@ -222,7 +227,7 @@ missing from this table.
 | [tests/unit/test_rebuild_replay_batched.py](../tests/unit/test_rebuild_replay_batched.py) | Bucket generation: one bucket at a time and a whole cell at once give the same bytes, every replay is its own draw |
 | [tests/unit/test_rebuild_summary.py](../tests/unit/test_rebuild_summary.py) | One `summary.json` implementation for the whole of `c3/analysis/rebuild/` |
 | [tests/unit/test_rebuild_workflows.py](../tests/unit/test_rebuild_workflows.py) | The task configurations of the depth study: the five deeper workflows plus the two-agent copy |
-| [tests/unit/test_results_keys_v3.py](../tests/unit/test_results_keys_v3.py) | The key table of the paper: names, units and places only, and accepted by every aggregation as its manifest |
+| [tests/unit/test_results_keys.py](../tests/unit/test_results_keys.py) | The key table of the paper: names, units and places only, the cells of every table it covers, and that it is the default manifest of every aggregation |
 | [tests/unit/test_role_graph.py](../tests/unit/test_role_graph.py) | The role graph topological order, and the missing dependencies and cycles it refuses |
 | [tests/unit/test_train_args.py](../tests/unit/test_train_args.py) | The trainer's command line: a task file sets what the command line leaves out, a misspelled option stops the run, the paper's runs keep the values of their recipes, and every option is read by something |
 | [tests/unit/test_search_env.py](../tests/unit/test_search_env.py) | The search workflow: what a query returns, what a role with a tool records and a second run reads back, the reward, and the preparation script run whole on a two-question file |

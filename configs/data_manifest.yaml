@@ -275,8 +275,8 @@ outputs:
     license: Apache-2.0
     notes: The 30 problems of AIME 2025, evaluation only. Upstream rows carry problem,
       answer and id, so the prepared row is problem to input and answer to answer,
-      with the upstream id kept as unique_id. The 5-seed runs (Tables 2 and 8) report
-      it alone; the long-generation run (Table 7) reports it merged with AIME24 as one
+      with the upstream id kept as unique_id. The main setting (Table 2) reports it
+      alone; the long-generation setting (Table 7) reports it merged with AIME24 as one
       suite of 60 problems.
 - name: HOTPOT-dev
   type: search

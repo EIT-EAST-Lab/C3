@@ -19,7 +19,6 @@ import pytest
 import yaml
 
 from c3.utils.paper_train_contract import (
-    PAPER_TRAIN_METHODS,
     PAPER_TRAIN_RECIPES,
     get_paper_train_recipe,
     paper_train_settings,
@@ -102,26 +101,26 @@ def test_the_evaluation_at_the_start_can_be_switched_off(tooling: Any) -> None:
     assert parser.parse_args(["--no-eval_at_start"]).eval_at_start is False
 
 
-@pytest.mark.parametrize("recipe", list(PAPER_TRAIN_RECIPES))
-@pytest.mark.parametrize("method", PAPER_TRAIN_METHODS)
+@pytest.mark.parametrize("recipe,method", [(name, method) for name, recipe in PAPER_TRAIN_RECIPES.items()
+                                           for method in recipe.methods])
 def test_a_paper_run_keeps_the_values_of_its_recipe(tooling: Any, recipe: str, method: str) -> None:
     """Normalization does not rewrite a setting the recipe of the paper passes."""
     task = str(REPO_ROOT / get_paper_train_recipe(recipe).task_yaml)
-    argv = ["--c3_task", task, "--marl_algorithm", method.lower(), "--pretrain", "/models/m",
-            *render_paper_train_args(recipe, method).split()]
-    args = _normalized(tooling, argv)
-    assert args.marl_algorithm == method.lower()
+    args = _normalized(tooling, ["--c3_task", task, "--pretrain", "/models/m",
+                                 *render_paper_train_args(recipe, method).split()])
+    switches = {flag: action for action in tooling.build_parser()._actions for flag in action.option_strings}
     for flag, setting in paper_train_settings(recipe, method).items():
-        got = getattr(args, flag[2:])
+        got = getattr(args, switches[flag].dest)
         if setting.value is None:
-            assert got is True, flag
+            assert got is switches[flag].const, flag
         elif isinstance(got, (int, float)):
             assert float(got) == float(setting.value), flag
         else:
             assert str(got) == setting.value, flag
-    if method == "C3":
-        assert args.c3_credit_variant == "reward_only"
+    if method.startswith("C3"):
         assert args.q_critic_pretrain is None
+        # 8 x 1 is 8 independent runs: every role then has one group per question.
+        assert args.c3_no_replay is (method == "C3_8X1")
 
 
 def test_every_option_is_read_by_something(tooling: Any) -> None:

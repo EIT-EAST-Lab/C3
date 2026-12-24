@@ -23,12 +23,12 @@ Use this checklist when changing protocol, data loading, credit assignment, eval
 
 ## Evaluation and aggregation contracts
 
-- `MathEnv` and `CodeEnv` reward entrypoints remain compatible with the rollout metadata contract.
+- The reward entrypoints of `MathEnv`, `CodeEnv` and `SearchEnv` remain compatible with the rollout metadata contract.
 - The evaluation suites keep their names, which the aggregations read:
   - math: `MATH500`, `Minerva-Math`, `AMC23`, `AIME24`, `AIME25`, `GSM8K-test`, `CMATH-test`
   - code: `MBPP-test`, `MBPP+`
   - the `AIME` column of Table 7 is `AIME24` and `AIME25` merged, the entry
-    `scripts/70_rebuild/final_eval.py` writes; Tables 2 and 8 report `AIME25`
+    `scripts/70_rebuild/final_eval.py` writes; the tables of the main setting report `AIME25`
 - Bucket metadata remains compatible with `c3/analysis/rebuild/`, which reads it.
 
 ## Tests and release gate

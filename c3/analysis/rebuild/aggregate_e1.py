@@ -2,8 +2,7 @@
 """
 E1 aggregation: scan the reliability cells, write results/E1/summary.json.
 
-    python -m c3.analysis.rebuild.aggregate_e1 \
-        --results results/E1 --manifest configs/results_keys_v3.json --out summary.json
+    python -m c3.analysis.rebuild.aggregate_e1 --results results/E1 --out summary.json
 
 Directory layout:
 
@@ -71,7 +70,16 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from . import noise_law as nl
 from . import splithalf as sh
 from . import summary as summary_mod
-from .summary import MANIFEST_HELP, build_summary, git_sha, key_refusal, load_manifest, write_summary
+from .pool_ids import add_pool_counts
+from .summary import (
+    DEFAULT_MANIFEST,
+    MANIFEST_HELP,
+    build_summary,
+    git_sha,
+    key_refusal,
+    load_manifest,
+    write_summary,
+)
 
 __all__ = [
     "SummaryBuilder",
@@ -109,6 +117,9 @@ N_RANDOM_SPLITS = 200
 SEED = 0
 
 BUCKET_FILE = "buckets.jsonl"
+
+# The id list of the question pool the tree is collected on.
+POOL_IDS = "configs/data/pool_informative_ids.json"
 
 # The question-pool tree and the full-suite tree have this layout; the key prefix each
 # one writes.
@@ -606,9 +617,12 @@ def build_e1_summary(results_root: str, manifest: Mapping[str, Any], *,
                      % (builder.key("E1.noise_ratio.median"),
                         builder.key("E1.noise_ratio.vs_n_rho")))
 
-    # The outcome of the band test at branching 4, printed and not written: it is a
-    # reading of six numbers that are keys already. On the question-pool tree alone.
+    # 7. the question pool and the outcome of the band test at branching 4, on the
+    # question-pool tree alone. The test is printed and not written: it is a reading of
+    # six numbers that are keys already.
     if builder.key_prefix == DEFAULT_KEY_PREFIX:
+        if cells:
+            add_pool_counts(builder, "E1.pool", POOL_IDS)
         n4 = [(wf, noise[(wf, "4b", PD_SOURCE_N)]["ratio"]) for wf in PD_WORKFLOWS
               if (wf, "4b", PD_SOURCE_N) in noise]
         if len(n4) == len(PD_WORKFLOWS):
@@ -633,7 +647,7 @@ def build_parser(experiment: str) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Aggregate the %s cells into a summary.json" % experiment)
     ap.add_argument("--results", required=True, help="root of the experiment's result tree")
-    ap.add_argument("--manifest", required=True, help=MANIFEST_HELP)
+    ap.add_argument("--manifest", default=DEFAULT_MANIFEST, help=MANIFEST_HELP)
     ap.add_argument("--out", required=True, help="summary.json to write")
     return ap
 

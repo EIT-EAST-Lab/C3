@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import re
 from pathlib import Path
 
@@ -12,10 +13,7 @@ from c3.utils.context_key import fingerprint, hash63
 from c3.utils.paper_train_contract import (
     PAPER_TRAIN_BUDGET_B,
     PAPER_TRAIN_DEFAULT_RECIPE,
-    PAPER_TRAIN_METHOD_N_SAMPLES,
-    PAPER_TRAIN_METHODS,
     PAPER_TRAIN_RECIPES,
-    get_paper_train_n_samples,
     get_paper_train_recipe,
     paper_train_settings,
     render_paper_train_args,
@@ -24,6 +22,11 @@ from c3.utils.paper_train_contract import main as contract_main
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: Every (recipe, method) run of the paper, and the ones of the main setting.
+RUNS = [(name, method) for name, recipe in PAPER_TRAIN_RECIPES.items() for method in recipe.methods]
+LONG_RECIPES = ('long', 'long_seeds')
+MAIN_RECIPES = tuple(name for name in PAPER_TRAIN_RECIPES if name not in LONG_RECIPES)
 
 
 def _load_module(rel_path: str, module_name: str):
@@ -67,36 +70,60 @@ def test_budget_ledger_appends_jsonl_and_stringifies_unknowns(tmp_path) -> None:
     assert isinstance(payload['opaque'], str)
 
 
-def test_paper_train_contract_explicitly_keeps_b8_for_all_paper_methods() -> None:
+def test_every_paper_run_spends_the_budget_of_8() -> None:
     assert PAPER_TRAIN_BUDGET_B == 8
-    assert dict(PAPER_TRAIN_METHOD_N_SAMPLES) == {
-        'MAPPO': 8,
-        'MAGRPO': 8,
-        'C3': 8,
+    for recipe, method in RUNS:
+        assert paper_train_settings(recipe, method)['--n_samples_per_prompt'].value == '8'
+
+
+def test_there_is_one_recipe_per_trained_table() -> None:
+    duo, trio, long = (f'configs/tasks/{name}.yaml' for name in ('math_5seed', 'math_5seed_a3', 'math'))
+    five = (0, 1, 2, 3, 4)
+    assert {name: (r.table, r.task_yaml, r.train_seeds, r.methods) for name, r in PAPER_TRAIN_RECIPES.items()} == {
+        'main': ('Table 2', duo, five, ('MAPPO', 'MAGRPO', 'C3')),
+        'variants': ('Table R1', duo, five, ('C3_1X8', 'C3_4X2', 'C3_GRPMEAN', 'C3_8X1')),
+        'scale_matched': ('Table R5', duo, five, ('MAPPO_C3SCALE', 'C3')),
+        'a3': ('Table 8', trio, five, ('MAPPO', 'MAGRPO', 'C3')),
+        'long': ('Table 7', long, (0,), ('MAPPO', 'MAGRPO', 'C3')),
+        'long_seeds': ('Table R4', long, five, ('MAPPO', 'C3')),
     }
-    assert [get_paper_train_n_samples(m) for m in ('MAPPO', 'MAGRPO', 'C3')] == [8, 8, 8]
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            assert paper_train_settings(recipe, method)['--n_samples_per_prompt'].value == '8'
-
-
-def test_paper_train_recipes_are_the_three_trained_tables() -> None:
-    assert list(PAPER_TRAIN_RECIPES) == ['main', 'long', 'a3']
     assert PAPER_TRAIN_DEFAULT_RECIPE == 'main'
     assert get_paper_train_recipe(None).name == 'main'
-    assert get_paper_train_recipe('main').table == 'Table 2'
-    assert get_paper_train_recipe('long').table == 'Table 7'
-    assert get_paper_train_recipe('a3').table == 'Table 8'
-    assert get_paper_train_recipe('main').task_yaml == 'configs/tasks/math_5seed.yaml'
-    assert get_paper_train_recipe('long').task_yaml == 'configs/tasks/math.yaml'
-    assert get_paper_train_recipe('a3').task_yaml == 'configs/tasks/math_5seed_a3.yaml'
-    assert get_paper_train_recipe('main').train_seeds == (0, 1, 2, 3, 4)
-    assert get_paper_train_recipe('long').train_seeds == (0,)
-    assert get_paper_train_recipe('a3').train_seeds == (0, 1, 2, 3, 4)
     for recipe in PAPER_TRAIN_RECIPES.values():
         assert (REPO_ROOT / recipe.task_yaml).is_file(), recipe.task_yaml
     with pytest.raises(KeyError):
         get_paper_train_recipe('code')
+    with pytest.raises(KeyError):
+        paper_train_settings('long_seeds', 'MAGRPO')
+
+
+def test_a_method_label_starts_with_its_algorithm() -> None:
+    for recipe, method in RUNS:
+        assert _value(recipe, method, '--marl_algorithm') == method.split('_')[0].lower()
+
+
+def test_a_variant_differs_from_its_method_only_where_its_table_says() -> None:
+    """Tables R1 and R5: each variant changes one thing about the run of Table 2."""
+    changes = {
+        ('variants', 'C3_1X8'): {'--c3_fanout': '1,8'},
+        ('variants', 'C3_4X2'): {'--c3_fanout': '4,2'},
+        ('variants', 'C3_GRPMEAN'): {'--c3_baseline_mode': 'full_mean'},
+        ('variants', 'C3_8X1'): {'--c3_fanout': '8,1'},
+        ('scale_matched', 'MAPPO_C3SCALE'): {'--mappo_normalize_scope': 'group', '--mappo_no_token_normalize': None},
+    }
+    assert set(changes) == {(recipe, method) for recipe, method in RUNS if '_' in method}
+    for (recipe, method), change in changes.items():
+        base = {f: s.value for f, s in paper_train_settings('main', method.split('_')[0]).items()}
+        variant = {f: s.value for f, s in paper_train_settings(recipe, method).items()}
+        if method == 'MAPPO_C3SCALE':
+            del base['--mappo_token_normalize']
+        assert variant == {**base, **change}, method
+
+
+def test_a_method_keeps_its_settings_across_the_recipes_of_a_setting() -> None:
+    assert paper_train_settings('scale_matched', 'C3') == paper_train_settings('main', 'C3')
+    for method in get_paper_train_recipe('long_seeds').methods:
+        assert paper_train_settings('long_seeds', method) == paper_train_settings('long', method)
 
 
 def _value(recipe: str, method: str, flag: str):
@@ -105,78 +132,74 @@ def _value(recipe: str, method: str, flag: str):
 
 def test_paper_train_recipes_carry_the_tables_values() -> None:
     # Table 5, the rows every run shares.
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            assert _value(recipe, method, '--actor_learning_rate') == '1e-6'
-            assert _value(recipe, method, '--lr_warmup_ratio') == '0.03'
-            assert _value(recipe, method, '--train_batch_size') == '256'
-            assert _value(recipe, method, '--rollout_batch_size') == '128'
-            assert _value(recipe, method, '--max_epochs') == '1'
-            assert _value(recipe, method, '--eps_clip') == '0.2'
-            assert _value(recipe, method, '--init_kl_coef') == '0.01'
-            assert _value(recipe, method, '--kl_target') == '0.1'
-            assert _value(recipe, method, '--kl_estimator') == 'k3'
-            assert _value(recipe, method, '--prompt_max_len') == '2560'
-            assert _value(recipe, method, '--l2') == '0.0'
-            assert _value(recipe, method, '--max_norm') == '1.0'
-            assert paper_train_settings(recipe, method)['--bf16'].value is None
-    # Table 5, the rows that differ between the 5-seed and the long-generation run.
-    for recipe in ('main', 'a3'):
-        assert _value(recipe, 'C3', '--vllm_generate_batch_size') == '128'
-        assert _value(recipe, 'C3', '--generate_max_len') == '512'
-        assert _value(recipe, 'C3', '--train_epochs') == '5'
-        assert _value(recipe, 'C3', '--micro_train_batch_size') == '64'
-        assert _value(recipe, 'C3', '--micro_rollout_batch_size') == '32'
-        assert _value(recipe, 'C3', '--eval_every_ratio') == '0.05'
-        assert '--max_samples' not in paper_train_settings(recipe, 'C3')
-    assert _value('long', 'C3', '--vllm_generate_batch_size') == '32'
-    assert _value('long', 'C3', '--generate_max_len') == '2048'
-    assert _value('long', 'C3', '--train_epochs') == '2'
-    assert _value('long', 'C3', '--max_samples') == '5000'
-    assert _value('long', 'C3', '--micro_train_batch_size') == '4'
-    assert _value('long', 'C3', '--micro_rollout_batch_size') == '8'
-    assert _value('long', 'C3', '--eval_every_ratio') == '0.25'
+    for recipe, method in RUNS:
+        assert _value(recipe, method, '--actor_learning_rate') == '1e-6'
+        assert _value(recipe, method, '--lr_warmup_ratio') == '0.03'
+        assert _value(recipe, method, '--train_batch_size') == '256'
+        assert _value(recipe, method, '--rollout_batch_size') == '128'
+        assert _value(recipe, method, '--max_epochs') == '1'
+        assert _value(recipe, method, '--eps_clip') == '0.2'
+        assert _value(recipe, method, '--init_kl_coef') == '0.01'
+        assert _value(recipe, method, '--kl_target') == '0.1'
+        assert _value(recipe, method, '--kl_estimator') == 'k3'
+        assert _value(recipe, method, '--prompt_max_len') == '2560'
+        assert _value(recipe, method, '--l2') == '0.0'
+        assert _value(recipe, method, '--max_norm') == '1.0'
+        assert paper_train_settings(recipe, method)['--bf16'].value is None
+    # Table 5, the rows that differ between the main and the long-generation setting.
+    for recipe, method in RUNS:
+        if recipe in MAIN_RECIPES:
+            assert _value(recipe, method, '--vllm_generate_batch_size') == '128'
+            assert _value(recipe, method, '--generate_max_len') == '512'
+            assert _value(recipe, method, '--train_epochs') == '5'
+            assert _value(recipe, method, '--micro_train_batch_size') == '64'
+            assert _value(recipe, method, '--micro_rollout_batch_size') == '32'
+            assert _value(recipe, method, '--eval_every_ratio') == '0.05'
+            assert '--max_samples' not in paper_train_settings(recipe, method)
+        else:
+            assert _value(recipe, method, '--vllm_generate_batch_size') == '32'
+            assert _value(recipe, method, '--generate_max_len') == '2048'
+            assert _value(recipe, method, '--train_epochs') == '2'
+            assert _value(recipe, method, '--max_samples') == '5000'
+            assert _value(recipe, method, '--micro_train_batch_size') == '4'
+            assert _value(recipe, method, '--micro_rollout_batch_size') == '8'
+            assert _value(recipe, method, '--eval_every_ratio') == '0.25'
     # Table 6 and Appendix B.2, per method.
-    for recipe in PAPER_TRAIN_RECIPES:
-        assert _value(recipe, 'C3', '--c3_credit_variant') == 'reward_only'
-        assert _value(recipe, 'C3', '--c3_baseline_mode') == 'loo'
-        assert _value(recipe, 'C3', '--c3_adv_norm_scope') == 'question'
-        assert _value(recipe, 'MAPPO', '--critic_pretrain') == 'jhu-clsp/mmBERT-base'
-        assert _value(recipe, 'MAPPO', '--critic_learning_rate') == '5e-5'
-        assert _value(recipe, 'MAPPO', '--critic_warmup_steps') == '64'
-        assert _value(recipe, 'MAPPO', '--mappo_normalize_scope') == 'global'
-        assert '--mappo_token_normalize' in paper_train_settings(recipe, 'MAPPO')
-        assert _value(recipe, 'MAPPO', '--mappo_state_max_len') == '2560'
-        assert _value(recipe, 'MAGRPO', '--magrpo_baseline') == 'group_mean'
-        assert _value(recipe, 'MAGRPO', '--magrpo_adv_unit') == 'joint_action'
+    for recipe, method in RUNS:
+        settings = paper_train_settings(recipe, method)
+        assert ('--critic_pretrain' in settings) == method.startswith('MAPPO')
         # Only MAPPO divides its advantages by the message length.
-        assert '--magrpo_token_normalize' not in paper_train_settings(recipe, 'MAGRPO')
-        assert '--critic_pretrain' not in paper_train_settings(recipe, 'C3')
-        assert '--critic_pretrain' not in paper_train_settings(recipe, 'MAGRPO')
-    assert _value('main', 'C3', '--c3_fanout') == '2,4'
-    assert _value('long', 'C3', '--c3_fanout') == '2,4'
-    assert _value('a3', 'C3', '--c3_fanout') == '2,2,2'
+        assert ('--mappo_token_normalize' in settings) == (method == 'MAPPO')
+        assert '--magrpo_token_normalize' not in settings
+        if method == 'C3':
+            assert settings['--c3_credit_variant'].value == 'reward_only'
+            assert settings['--c3_baseline_mode'].value == 'loo'
+            assert settings['--c3_adv_norm_scope'].value == 'question'
+            assert settings['--c3_fanout'].value == ('2,2,2' if recipe == 'a3' else '2,4')
+        elif method == 'MAPPO':
+            assert settings['--critic_pretrain'].value == 'jhu-clsp/mmBERT-base'
+            assert settings['--critic_learning_rate'].value == '5e-5'
+            assert settings['--critic_warmup_steps'].value == '64'
+            assert settings['--mappo_normalize_scope'].value == 'global'
+            assert settings['--mappo_state_max_len'].value == '2560'
+        elif method == 'MAGRPO':
+            assert settings['--magrpo_baseline'].value == 'group_mean'
+            assert settings['--magrpo_adv_unit'].value == 'joint_action'
 
 
-def test_the_5seed_recipes_carry_the_run_memory_layout_and_c3_estimator() -> None:
-    for recipe in ('main', 'a3'):
-        for method in PAPER_TRAIN_METHODS:
-            settings = paper_train_settings(recipe, method)
-            assert settings['--packing_samples'].value is None
-            assert settings['--use_dynamic_batch'].value is None
-            assert settings['--train_max_tokens_per_gpu'].value == '32768'
-            assert settings['--rollout_max_tokens_per_gpu'].value == '32768'
-            for flag in ('--packing_samples', '--use_dynamic_batch',
-                         '--train_max_tokens_per_gpu', '--rollout_max_tokens_per_gpu'):
-                assert settings[flag].source == 'run configuration'
-        assert _value(recipe, 'C3', '--advantage_estimator') == 'reinforce'
-        assert paper_train_settings(recipe, 'C3')['--advantage_estimator'].source == 'run configuration'
-        assert '--advantage_estimator' not in paper_train_settings(recipe, 'MAPPO')
-        assert '--advantage_estimator' not in paper_train_settings(recipe, 'MAGRPO')
-    for method in PAPER_TRAIN_METHODS:
-        settings = paper_train_settings('long', method)
-        for flag in ('--packing_samples', '--use_dynamic_batch', '--advantage_estimator'):
-            assert flag not in settings
+def test_the_main_setting_carries_the_run_memory_layout_and_c3_estimator() -> None:
+    layout = ('--packing_samples', '--use_dynamic_batch', '--train_max_tokens_per_gpu', '--rollout_max_tokens_per_gpu')
+    for recipe, method in RUNS:
+        settings = paper_train_settings(recipe, method)
+        if recipe in LONG_RECIPES:
+            assert not set(settings) & {*layout, '--advantage_estimator'}
+            continue
+        assert [settings[flag].value for flag in layout] == [None, None, '32768', '32768']
+        assert {settings[flag].source for flag in layout} == {'run configuration'}
+        if method.startswith('C3'):
+            assert settings['--advantage_estimator'] == ('reinforce', 'run configuration')
+        else:
+            assert '--advantage_estimator' not in settings
 
 
 def test_the_long_recipe_keeps_the_step_250_checkpoint_to_the_end() -> None:
@@ -188,7 +211,7 @@ def test_the_long_recipe_keeps_the_step_250_checkpoint_to_the_end() -> None:
     save the oldest checkpoints are deleted while --max_ckpt_num or more are on
     disk (openrlhf/utils/deepspeed/deepspeed.py, save_ckpt).
     """
-    for method in PAPER_TRAIN_METHODS:
+    for method in get_paper_train_recipe('long').methods:
         settings = paper_train_settings('long', method)
         save_steps = int(settings['--save_steps'].value)
         keep = int(settings['--max_ckpt_num'].value)
@@ -249,34 +272,30 @@ def test_paper_train_script_gives_every_run_its_own_checkpoint_directory() -> No
     assert '--ckpt_path "$run_dir"' in text
     assert '--ckpt_path "$CKPT_ROOT"' not in text
     seen: dict[str, str] = {}
-    for recipe in PAPER_TRAIN_RECIPES:
-        cmds = _dry_run_commands(recipe)
-        assert len(cmds) == len(PAPER_TRAIN_METHODS) * len(get_paper_train_recipe(recipe).train_seeds), recipe
+    for name, recipe in PAPER_TRAIN_RECIPES.items():
+        cmds = _dry_run_commands(name)
+        assert len(cmds) == len(recipe.methods) * len(recipe.train_seeds), name
         for cmd in cmds:
             ckpt = _flag(cmd, '--ckpt_path')
             assert ckpt == _flag(cmd, '--run_dir'), cmd
             assert ckpt == 'ckpt/_runs/' + _flag(cmd, '--run_id'), cmd
             assert ckpt not in seen, (ckpt, seen.get(ckpt), _flag(cmd, '--marl_algorithm'))
-            seen[ckpt] = '%s/%s' % (recipe, _flag(cmd, '--marl_algorithm'))
-    assert len(seen) == 15 + 3 + 15
+            seen[ckpt] = '%s/%s' % (name, _flag(cmd, '--marl_algorithm'))
+    assert len(seen) == 15 + 20 + 10 + 15 + 3 + 10
 
 
 def test_every_c3_fanout_spends_the_budget() -> None:
-    for recipe in PAPER_TRAIN_RECIPES:
-        fanout = [int(x) for x in _value(recipe, 'C3', '--c3_fanout').split(',')]
-        product = 1
-        for x in fanout:
-            product *= x
-        assert product == PAPER_TRAIN_BUDGET_B, recipe
+    for recipe, method in RUNS:
+        if method.startswith('C3'):
+            fanout = [int(x) for x in _value(recipe, method, '--c3_fanout').split(',')]
+            assert math.prod(fanout) == PAPER_TRAIN_BUDGET_B, (recipe, method)
 
 
 def test_every_setting_names_its_source() -> None:
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            for flag, setting in paper_train_settings(recipe, method).items():
-                assert setting.source.strip(), (recipe, method, flag)
-                assert setting.source.startswith(('Table ', 'Appendix ', 'run configuration')), (
-                    recipe, method, flag, setting.source)
+    for recipe, method in RUNS:
+        for flag, setting in paper_train_settings(recipe, method).items():
+            assert setting.source.startswith(('Table ', 'Appendix ', 'run configuration')), (
+                recipe, method, flag, setting.source)
 
 
 def test_paper_train_script_uses_the_contract_command_line() -> None:
@@ -284,22 +303,21 @@ def test_paper_train_script_uses_the_contract_command_line() -> None:
     assert '"$PYTHON_BIN" -m c3.utils.paper_train_contract "$@"' in text
     assert 'TASK_YAML="$(_contract task --recipe "$RECIPE")"' in text
     assert 'SEEDS_LINE="$(_contract seeds --recipe "$RECIPE")"' in text
-    assert 'recipe_args_line="$(_contract args --recipe "$RECIPE" --method "$alg")"' in text
+    assert 'METHODS_LINE="$(_contract methods --recipe "$RECIPE")"' in text
+    assert 'recipe_args_line="$(_contract args --recipe "$RECIPE" --method "$method")"' in text
     assert 'read -r -a recipe_args <<< "$recipe_args_line"' in text
     assert '"${recipe_args[@]}"' in text
     assert 'RECIPE="${RECIPE:-main}"' in text
-    assert 'METHODS=(MAPPO MAGRPO C3)' in text
 
 
 def test_the_rendered_string_splits_into_exactly_the_settings() -> None:
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            expected = []
-            for flag, setting in paper_train_settings(recipe, method).items():
-                expected.append(flag)
-                if setting.value is not None:
-                    expected.append(setting.value)
-            assert render_paper_train_args(recipe, method).split() == expected
+    for recipe, method in RUNS:
+        expected = []
+        for flag, setting in paper_train_settings(recipe, method).items():
+            expected.append(flag)
+            if setting.value is not None:
+                expected.append(setting.value)
+        assert render_paper_train_args(recipe, method).split() == expected
 
 
 def test_the_contract_command_line_prints_each_piece(capsys) -> None:
@@ -307,6 +325,8 @@ def test_the_contract_command_line_prints_each_piece(capsys) -> None:
     assert capsys.readouterr().out.strip() == 'configs/tasks/math_5seed_a3.yaml'
     assert contract_main(['seeds', '--recipe', 'long']) == 0
     assert capsys.readouterr().out.strip() == '0'
+    assert contract_main(['methods', '--recipe', 'long_seeds']) == 0
+    assert capsys.readouterr().out.strip() == 'MAPPO C3'
     assert contract_main(['args', '--recipe', 'main', '--method', 'c3']) == 0
     assert capsys.readouterr().out.strip() == render_paper_train_args('main', 'C3')
     assert contract_main(['args', '--recipe', 'nope', '--method', 'C3']) == 2
@@ -317,10 +337,7 @@ def test_every_contract_flag_exists_in_the_trainer_parser() -> None:
     # Read the parser as text on purpose: importing it would pull in torch, which
     # the CPU tier does not install.
     text = (REPO_ROOT / 'openrlhf' / 'cli' / 'train_ppo_ray_tooling.py').read_text(encoding='utf-8')
-    flags = set()
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            flags.update(paper_train_settings(recipe, method))
+    flags = {flag for run in RUNS for flag in paper_train_settings(*run)}
     missing = sorted(
         flag
         for flag in flags
@@ -331,10 +348,7 @@ def test_every_contract_flag_exists_in_the_trainer_parser() -> None:
 
 def test_paper_train_script_does_not_repeat_recipe_flags() -> None:
     text = _paper_train_script_text()
-    flags = set()
-    for recipe in PAPER_TRAIN_RECIPES:
-        for method in PAPER_TRAIN_METHODS:
-            flags.update(paper_train_settings(recipe, method))
+    flags = {flag for run in RUNS for flag in paper_train_settings(*run)}
     repeated = sorted(flag for flag in flags if re.search(re.escape(flag) + r'(?![a-z_])', text))
     assert repeated == [], f'flags written in the script as well as in the recipe: {repeated}'
 

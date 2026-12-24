@@ -4,9 +4,10 @@ How a trained model is measured: which benchmarks, with what decoding, how many
 samples per problem, and what the evaluation record holds. Every number below is
 derived, not chosen by taste, and the derivation is in this document.
 
-Sections 1 to 6 are the protocol of the long-generation run, Table 7 of the
-paper. The 5-seed runs of Tables 2 and 8 are evaluated more simply, greedily
-under a 512-token generation limit; section 7 says how.
+Sections 1 to 6 are the protocol of the long-generation setting, Tables 7 and R4
+of the paper. The models of the main setting (Tables 2, 8, 10, R1, R2, R5 and R7)
+are evaluated more simply, greedily under a 512-token generation limit; section 7
+says how.
 
 Two evaluations exist and they are not the same thing:
 
@@ -16,7 +17,7 @@ Two evaluations exist and they are not the same thing:
 | When | every 25 percent of the run | after training, on the finished model |
 | Suites | the five files of the four suites of Table 7 | those five plus the two saturation controls |
 | Samples per problem | four, for every suite | per suite, see below |
-| What it is for | the monitoring curve | the numbers of Table 7 |
+| What it is for | the monitoring curve | the numbers of Tables 7 and R4 |
 | Driver | [scripts/40_train/paper_train.sh](../scripts/40_train/paper_train.sh) | [scripts/70_rebuild/final_eval.py](../scripts/70_rebuild/final_eval.py) |
 
 ## 1. Benchmarks
@@ -37,8 +38,8 @@ the two file accuracies unless the two files have equally many problems. The
 merge happens in the evaluation record, not in the data, so both files stay
 visible and either can still be read on its own.
 
-No significance test is run on the long-generation run. The paired tests of
-the paper (Table 10) are over the 5-seed run; see section 7.
+No significance test is run in the long-generation setting. The paired tests of
+the paper are over the training seeds of the main setting; see section 7.
 
 GSM8K-test (1,319 problems) and CMATH-test (1,098) are saturation controls in
 this run: Table 7 reports them beside the four suites, read the same way. A
@@ -91,10 +92,11 @@ The generation count of one model follows from the table: 4,688 for the four
 suites of Table 7 (2,000 plus 1,088 plus 640 plus 960), and 9,668 more for the
 two controls at k = 4 (5,276 plus 4,392), so about 14,400 in all.
 
-The long-generation run trains one model per method, and each model is
-evaluated five times, under evaluation seeds 0 to 4; Table 7 reports the mean
-and standard deviation over those five evaluations. The training seed is the
-unit of replication of the 5-seed runs (section 7), not of this one.
+Every model is evaluated five times, under evaluation seeds 0 to 4. Table 7 has
+one model per method and reports the mean and standard deviation over those five
+evaluations. Table R4 has five training seeds of MAPPO and of C3: the five
+evaluations of a model are averaged first, and the mean and standard deviation are
+over the training seeds.
 
 ## 4. One run has one k, so the suites are grouped
 
@@ -113,7 +115,7 @@ With the shipped sample counts that is two runs:
     k = 4   MATH500, Minerva-Math, GSM8K-test, CMATH-test
     k = 16  AMC23, AIME24, AIME25
 
-A group at k = 1 is decoded greedily, which is how the 5-seed runs are read
+A group at k = 1 is decoded greedily, which is how the main setting is read
 (section 7).
 
 ```bash
@@ -167,7 +169,7 @@ boxed rate falls with it is losing to the generation cap, not to the problems.
 problem are correlated, so it is narrower than a cluster-aware interval whenever
 k is larger than one, and the record says so in `wilson95_basis`. It is a
 per-suite sanity band; the paired tests of the paper are over the training seeds
-of the 5-seed runs.
+of the main setting.
 
 The record also carries, per suite, the pass1 the trainer itself logged. `ok` is
 false, and `problems` says why, when that number and the accuracy computed here
@@ -184,26 +186,36 @@ start-accuracy probe,
 base model before training. Every file named here is prepared by the default run,
 and its provenance is in [30_data_sources.md](30_data_sources.md).
 
-## 7. The 5-seed runs (Tables 2, 8 and 10)
+## 7. The main setting (Tables 2, 8, 10, R1, R2, R5 and R7)
 
-The 5-seed runs train each method under training seeds 0 to 4, on the 2-agent
-workflow (Table 2) and on the 3-agent workflow (Table 8). Each trained model is
-evaluated once, greedily (k = 1), under a 512-token generation limit, the limit
-it was trained under, on four suites: MATH500, AIME 2025, CMATH-test and
+The main setting trains each method under training seeds 0 to 4, on the 2-agent
+workflow (Table 2, with the variants of C3 in Table R1 and MAPPO with C3's
+advantage scaling in Table R5) and on the 3-agent workflow (Table 8). Each trained
+model is evaluated once, greedily (k = 1), under a 512-token generation limit, the
+limit it was trained under, on four suites: MATH500, AIME 2025, CMATH-test and
 GSM8K-test. The average the tables print is the mean of MATH500, CMATH and
 GSM8K; AIME 2025 (30 problems) is reported beside it.
 
 [c3/analysis/rebuild/aggregate_5seed.py](../c3/analysis/rebuild/aggregate_5seed.py)
-reads the records and writes each cell as the mean and standard deviation over
-the training seeds. For the 2-agent workflow it also writes Table 10: C3 minus
-the baseline with the higher MATH500 mean, paired by training seed, a two-sided
-paired t test with its 95 percent interval, and Holm's correction over the four
-suites. The training seed is the unit of replication. The commands are in
-[scripts/70_rebuild/README.md](../scripts/70_rebuild/README.md).
+reads the records. The training seed is the unit of replication: a cell of Tables 2
+and 8 is the mean and standard deviation over the training seeds, and Table R1 gives
+the mean with the lowest and the highest seed. The other tables are differences
+between two methods, paired by training seed, with the 95 percent t interval and a
+two-sided paired t test, corrected by Holm's procedure within the table:
+
+- Table 10: C3 minus the baseline with the higher MATH500 mean, over the four suites.
+- Table R2: nine comparisons on MATH500, C3 minus every other row of Table R1, and
+  every variant that continues from the prefix minus MAGRPO.
+- Table R5: C3 minus MAPPO with C3's advantage scaling, over the four suites, with
+  the average outside the family. A MAPPO model that diverged in training solves no
+  problem, and its training seed is left out.
+- Table R7: three comparisons on MATH500, reported with their intervals and no test.
+
+The commands are in [scripts/70_rebuild/README.md](../scripts/70_rebuild/README.md).
 
 The evaluation that runs during training is a different thing: every 5 percent
-of the run in the 5-seed recipes and every 25 percent in the long-generation
-recipe, and it feeds the monitoring curve only.
+of the run in the main setting and every 25 percent in the long-generation
+setting, and it feeds the monitoring curve only.
 
 ## 8. How an answer is scored
 

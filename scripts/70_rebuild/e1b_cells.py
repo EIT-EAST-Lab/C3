@@ -39,7 +39,7 @@ Examples:
 
     # Aggregate the grid.
     python -m c3.analysis.rebuild.aggregate_e1b --results /abs/path/results/E1b \\
-        --manifest configs/results_keys_v3.json --out /abs/path/results/E1b/summary.json
+        --out /abs/path/results/E1b/summary.json
 """
 
 from __future__ import annotations
@@ -199,21 +199,24 @@ def build_cells(args: argparse.Namespace) -> List[GridCell]:
     return cells
 
 
-def run_cells(cells: Sequence[GridCell], *, timeout_s: float, overwrite: bool) -> List[Tuple[str, str]]:
-    """Run the cells in order, seed A of a point before its seed B.
+def run_cells(cells: Sequence[Any], *, timeout_s: float, overwrite: bool,
+              driver: str = "e1b_cells") -> List[Tuple[str, str]]:
+    """Run the cells in order, seed A of a point before the cells that reuse its alternatives.
 
-    A seed B cell whose seed A buckets are missing is refused rather than run:
-    without them it would draw fresh alternatives and measure the wrong noise.
+    A cell whose seed A buckets are missing is refused rather than run: without
+    them it would draw fresh alternatives and measure the wrong noise. A cell
+    has a name, an out_path, a reuse_from and an argv; `e6_cells.py` runs its own
+    through this loop.
     """
     failures: List[Tuple[str, str]] = []
     for index, cell in enumerate(cells, start=1):
-        head = f"[e1b_cells] ({index}/{len(cells)}) {cell.name}"
+        head = f"[{driver}] ({index}/{len(cells)}) {cell.name}"
         if not overwrite and _already_done(cell.out_path):
             print(f"{head} skip, buckets already present: {cell.out_path}", flush=True)
             continue
         if cell.reuse_from is not None and not _already_done(cell.reuse_from):
             failures.append((cell.name, f"seed A buckets missing: {cell.reuse_from}"))
-            print(f"{head} REFUSED: seed B needs the finished seed A cell at {cell.reuse_from}", flush=True)
+            print(f"{head} REFUSED: it reuses the alternatives of {cell.reuse_from}, which is not there", flush=True)
             continue
         print(f"{head} run: {cell.command_line()}", flush=True)
         try:

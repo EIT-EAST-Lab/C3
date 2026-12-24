@@ -146,16 +146,11 @@ _is_sane_jsonl() {
 }
 
 _infer_alg_from_method() {
+  # A label is an algorithm, alone or followed by an underscore and a variant: `C3_1X8` is C3
+  # trained on another tree, `MAGRPO_S250` is MAGRPO's step-250 checkpoint. The variant is for the
+  # record; the evaluation runs with the algorithm.
   local m="${1,,}"
-  # A method label may name a particular CHECKPOINT of a method rather than the run's final
-  # model: `MAGRPO_S250` is MAGRPO's step-250 save, written out by
-  # scripts/70_rebuild/export_tag_hf.py under its own method name so the supplementary row goes
-  # through this same evaluation. The suffix belongs to the label, not to the algorithm, so it is
-  # taken off before the dispatch and the evaluation runs with MAGRPO's own `--marl_algorithm`.
-  # Without this the label fell through to "auto" and the same weights would have been evaluated
-  # under a different algorithm setting than the label says.
-  if [[ "$m" =~ ^(.+)_s[0-9]+$ ]]; then m="${BASH_REMATCH[1]}"; fi
-  case "$m" in
+  case "${m%%_*}" in
     sft)   echo "none" ;;
     mappo) echo "mappo" ;;
     magrpo) echo "magrpo" ;;
