@@ -103,13 +103,17 @@ def test_a_method_label_starts_with_its_algorithm() -> None:
 
 
 def test_a_variant_differs_from_its_method_only_where_its_table_says() -> None:
-    """Tables R1 and R5: each variant changes one thing about the run of Table 2."""
+    """What each variant of Tables R1 and R5 changes about its method's run of Table 2."""
     changes = {
         ('variants', 'C3_1X8'): {'--c3_fanout': '1,8'},
         ('variants', 'C3_4X2'): {'--c3_fanout': '4,2'},
         ('variants', 'C3_GRPMEAN'): {'--c3_baseline_mode': 'full_mean'},
         ('variants', 'C3_8X1'): {'--c3_fanout': '8,1'},
-        ('scale_matched', 'MAPPO_C3SCALE'): {'--mappo_normalize_scope': 'group', '--mappo_no_token_normalize': None},
+        ('scale_matched', 'MAPPO_C3SCALE'): {
+            '--vllm_generate_batch_size': '32',
+            '--mappo_normalize_scope': 'group',
+            '--mappo_no_token_normalize': None,
+        },
     }
     assert set(changes) == {(recipe, method) for recipe, method in RUNS if '_' in method}
     for (recipe, method), change in changes.items():
@@ -121,7 +125,10 @@ def test_a_variant_differs_from_its_method_only_where_its_table_says() -> None:
 
 
 def test_a_method_keeps_its_settings_across_the_recipes_of_a_setting() -> None:
-    assert paper_train_settings('scale_matched', 'C3') == paper_train_settings('main', 'C3')
+    main, beside_mappo = (paper_train_settings(recipe, 'C3') for recipe in ('main', 'scale_matched'))
+    assert list(main) == list(beside_mappo)
+    # Table 5: the runs of Table R5 take 32 problems per iteration.
+    assert [flag for flag in main if main[flag] != beside_mappo[flag]] == ['--vllm_generate_batch_size']
     for method in get_paper_train_recipe('long_seeds').methods:
         assert paper_train_settings('long_seeds', method) == paper_train_settings('long', method)
 
@@ -149,7 +156,7 @@ def test_paper_train_recipes_carry_the_tables_values() -> None:
     # Table 5, the rows that differ between the main and the long-generation setting.
     for recipe, method in RUNS:
         if recipe in MAIN_RECIPES:
-            assert _value(recipe, method, '--vllm_generate_batch_size') == '128'
+            assert _value(recipe, method, '--vllm_generate_batch_size') == ('32' if recipe == 'scale_matched' else '128')
             assert _value(recipe, method, '--generate_max_len') == '512'
             assert _value(recipe, method, '--train_epochs') == '5'
             assert _value(recipe, method, '--micro_train_batch_size') == '64'

@@ -167,9 +167,9 @@ and R7 are differences paired by training seed, tested as the top of the module
 says. The training-token column of Table 8 is not aggregated.
 
 `RECIPE=scale_matched` trains MAPPO with the advantage scaling of C3, and C3 beside
-it, and its records have an arm of their own, `a2_4b_scale`. A model that diverges in
-training solves no problem; its seed is named under `problems` and left out of the
-comparison.
+it, at 32 problems per iteration (the other main recipes take 128, Table 5), and its
+records have an arm of their own, `a2_4b_scale`. A model that diverges in training
+solves no problem; its seed is named under `problems` and left out of the comparison.
 
 The long-generation setting is evaluated five times per model, under evaluation
 seeds 0 to 4, with the defaults of `final_eval.py` (avg@k, k = 16 on AMC23 and

@@ -18,10 +18,10 @@ MBPP rows change. `configs/results_keys_v3.json` is now `configs/results_keys.js
 ### Added
 
 - Training recipes for the variants of C3 (`RECIPE=variants`, Table R1), for MAPPO with
-  C3's advantage scaling (`scale_matched`, Table R5) and for the long-generation setting
-  under five training seeds (`long_seeds`, Table R4). A recipe names its methods by
-  label, an algorithm alone or with a variant (`C3_1X8`, `MAPPO_C3SCALE`), and the
-  evaluation takes the same labels.
+  C3's advantage scaling (`scale_matched`, Table R5, at 32 problems per iteration) and
+  for the long-generation setting under five training seeds (`long_seeds`, Table R4). A
+  recipe names its methods by label, an algorithm alone or with a variant (`C3_1X8`,
+  `MAPPO_C3SCALE`), and the evaluation takes the same labels.
 - `aggregate_5seed` writes Tables R1, R2, R5 and R7 beside Tables 2, 8 and 10, and leaves
   out, by name, a model that diverged in training. `aggregate_e2` writes Table R4 from
   the arm `a2_4b_seeds`.

@@ -16,7 +16,8 @@ long-generation setting, a 2048-token limit:
     variants       Table R1: C3 on the 2-agent workflow with the 8 runs of a
                    question arranged or credited differently.
     scale_matched  Table R5: MAPPO on the 2-agent workflow with the advantage
-                   scaling of C3, and C3 beside it.
+                   scaling of C3, and C3 beside it, 32 problems per iteration
+                   where the other three take 128.
     a3             Table 8: MAPPO, MAGRPO and C3 on the 3-agent workflow
                    (Reasoner, Actor, Verifier).
     long           Table 7: MAPPO, MAGRPO and C3 on the 2-agent workflow, one
@@ -135,9 +136,13 @@ _SHARED = (
     ("--eval_temperature", "0.7", "run configuration"),
 )
 
-#: The main setting (Tables 2, 8, R1 and R5), on top of _SHARED.
+#: Table 5, the problems of one iteration in the main setting: 128, and 32 in the
+#: runs of Table R5.
+_ROLLOUT_128 = (("--vllm_generate_batch_size", "128", "Table 5, rollout batch size (main)"),)
+_ROLLOUT_32 = (("--vllm_generate_batch_size", "32", "Table 5, rollout batch size (Table R5)"),)
+
+#: The main setting (Tables 2, 8, R1 and R5), on top of _SHARED and a rollout batch size.
 _MAIN = (
-    ("--vllm_generate_batch_size", "128", "Table 5, rollout batch size (main)"),
     ("--micro_train_batch_size", "64", "Table 5, micro-batch (main)"),
     ("--micro_rollout_batch_size", "32", "Table 5, micro-batch (main)"),
     ("--train_epochs", "5", "Table 5, passes over the training problems (main)"),
@@ -288,7 +293,7 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             "the main setting on the 2-agent workflow, 512-token generation limit",
             "configs/tasks/math_5seed.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _MAIN,
+            _SHARED + _ROLLOUT_128 + _MAIN,
             {
                 "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_MAIN,
                 "MAGRPO": _MAGRPO,
@@ -302,7 +307,7 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             "arranged or credited differently",
             "configs/tasks/math_5seed.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _MAIN,
+            _SHARED + _ROLLOUT_128 + _MAIN,
             {
                 "C3_1X8": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_1X8 + _C3_MAIN,
                 "C3_4X2": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_4X2 + _C3_MAIN,
@@ -314,10 +319,10 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             "scale_matched",
             "Table R5",
             "the main setting on the 2-agent workflow, MAPPO with the advantage scaling of C3 "
-            "against C3",
+            "against C3, 32 problems per iteration",
             "configs/tasks/math_5seed.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _MAIN,
+            _SHARED + _ROLLOUT_32 + _MAIN,
             {
                 "MAPPO_C3SCALE": _MAPPO + _MAPPO_C3_SCALING + _MAPPO_MAIN,
                 "C3": _C3 + _C3_LEAVE_ONE_OUT + _C3_TREE_2X4 + _C3_MAIN,
@@ -329,7 +334,7 @@ PAPER_TRAIN_RECIPES: Mapping[str, PaperTrainRecipe] = MappingProxyType(
             "the main setting on the 3-agent workflow",
             "configs/tasks/math_5seed_a3.yaml",
             (0, 1, 2, 3, 4),
-            _SHARED + _MAIN,
+            _SHARED + _ROLLOUT_128 + _MAIN,
             {
                 "MAPPO": _MAPPO + _MAPPO_SCALING + _MAPPO_MAIN,
                 "MAGRPO": _MAGRPO,
