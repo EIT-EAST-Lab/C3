@@ -13,7 +13,8 @@ set -euo pipefail
 #   RECIPE=variants       Table R1: C3 in the main setting with the 8 runs of a
 #                         question arranged or credited differently, seeds 0..4
 #   RECIPE=scale_matched  Table R5: MAPPO in the main setting with the advantage
-#                         scaling of C3, and C3 beside it, seeds 0..4
+#                         scaling of C3, and C3 beside it, 32 problems per
+#                         iteration, seeds 0..4
 #   RECIPE=a3             Table 8: the main setting on the 3-agent workflow
 #                         (Reasoner, Actor, Verifier), seeds 0..4
 #   RECIPE=long           Table 7: the long-generation setting, 2-agent workflow,
