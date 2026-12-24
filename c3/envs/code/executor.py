@@ -40,6 +40,8 @@ import traceback
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from c3.utils.text_sanitize import without_end_of_turn
+
 # ---------------------------------------------------------------------
 # Regex helpers (fenced code extraction / setup import splitting)
 # ---------------------------------------------------------------------
@@ -659,8 +661,13 @@ def _split_setup_imports(code: str) -> Tuple[str, str]:
 
 
 def _extract_code(s: str) -> str:
-    """Extract python code from fenced formats; fallback to raw text."""
-    s = (s or "").strip()
+    """Extract python code from fenced formats; fallback to raw text.
+
+    A message the generation path records ends in the end-of-turn token's text. It is not
+    part of the program, and left in place it is a syntax error in every program written
+    without a code fence, which is how the Actor is asked to write.
+    """
+    s = without_end_of_turn((s or "").strip()).strip()
     if not s:
         return ""
     m = _RE_FENCE_PY.search(s)

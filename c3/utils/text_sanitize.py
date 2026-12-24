@@ -7,6 +7,8 @@ Purpose:
   and obvious error/traceback lines that can pollute MathEnv context/state/reward parsing.
 - Remove common chat template special tokens / role markers that frequently leak into model outputs
   (e.g., <|im_end|>, **Actor**, "Actor:", etc.) without touching math content.
+- Take the end-of-turn token's text off the end of a message (without_end_of_turn), for the tasks whose
+  reward reads the message itself: a program (CodeEnv), a query and an answer (SearchEnv).
 
 Notes:
 - We intentionally DO NOT rewrite LaTeX fractions (e.g., \\frac{1}{2}) here.
@@ -51,6 +53,11 @@ _SPECIAL_TOKENS = (
     "<s>",
 )
 
+# The text of the model's two end-of-turn tokens. The generation path samples with skip_special_tokens off and
+# include_stop_str_in_output on (c3/protocol/rollout_generator.py), so a message that stopped on one carries it at its
+# end; the replay path's engine leaves it out (c3/analysis/replay.py).
+END_OF_TURN = ("<|im_end|>", "<|endoftext|>")
+
 # Markdown/role headers that frequently precede answers.
 # Example: "**Actor** 411 im_end"  -> "411"
 _RE_MD_ROLE_HEADER = re.compile(r"\*\*\s*(actor|reasoner|assistant|system|user)\s*\*\*", re.IGNORECASE)
@@ -68,6 +75,14 @@ _RE_SEP_LINE = re.compile(r"^\s*(?:={3,}|-{3,}|_{3,}|\*{3,})\s*$")
 # -----------------------------------------------------------------------------
 # Public API
 # -----------------------------------------------------------------------------
+
+def without_end_of_turn(message: str) -> str:
+    """The message without the end-of-turn token's text at its end."""
+    for end in END_OF_TURN:
+        if message.endswith(end):
+            return message[: -len(end)]
+    return message
+
 
 def sanitize_math_solution_text(text: Optional[str]) -> str:
     """Remove tool transcripts + obvious error lines + template tokens from math solution text (best-effort).

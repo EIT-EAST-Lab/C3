@@ -43,11 +43,13 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 
-# _PROMPT_KEY_CANDIDATES of c3/task/datasets.py, copied so that this file needs the
-# standard library only: "the question" must mean the same string in the gate and in
-# what the trainer feeds the model. A test compares the two.
+# The names of _PROMPT_KEY_CANDIDATES in c3/task/datasets.py, copied so that this file needs
+# the standard library only; a test compares the two. `text` comes first here: a code row
+# keeps its statement there, and its `input` is that statement followed by the tests it
+# shows, so two copies of one problem that show different tests would differ on `input`.
+# No other prepared row has a `text`, and for those the order is the trainer's own.
 QUESTION_KEY_CANDIDATES: Tuple[str, ...] = (
-    "input", "question", "problem", "prompt", "instruction", "query", "text",
+    "text", "input", "question", "problem", "prompt", "instruction", "query",
 )
 
 TRAIN_NAME_SUFFIX = "-train"

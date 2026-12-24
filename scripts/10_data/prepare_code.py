@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare MBPP and MBPP+ into canonical JSONL for C3."""
+"""Prepare MBPP and MBPP+ into canonical JSONL for C3.
+
+A prepared row carries its problem twice: `text` is the statement alone, which is what
+check_overlap.py compares, and `input` is what the agents read, the statement followed by
+the tests it shows (shown_problem).
+"""
 
 from __future__ import annotations
 
@@ -154,6 +159,14 @@ def _is_filled(value: Any) -> bool:
     return True
 
 
+def _missing_problem(row: Dict[str, Any]) -> bool:
+    """
+    Whether a row lacks one of the two forms of its problem: `text`, the statement alone,
+    or the first name the trainer's loader looks for, `input`, which is what the agents read.
+    """
+    return not all(_is_filled(row.get(key)) for key in ("text", PROMPT_KEY_CANDIDATES[0]))
+
+
 def _require_complete_rows(
     name: str,
     rows: Iterable[Dict[str, Any]],
@@ -170,10 +183,10 @@ def _require_complete_rows(
     silently scores nothing.
     """
     for i, row in enumerate(rows):
-        if not any(_is_filled(row.get(key)) for key in PROMPT_KEY_CANDIDATES):
+        if _missing_problem(row):
             raise SystemExit(
-                f"[FAIL] {name}: row {i} has an empty problem statement; none of "
-                f"{list(PROMPT_KEY_CANDIDATES)} carries one (row keys: {sorted(row.keys())})."
+                f"[FAIL] {name}: row {i} has an empty problem statement; `text` and "
+                f"`{PROMPT_KEY_CANDIDATES[0]}` both have to carry it (row keys: {sorted(row.keys())})."
             )
         if test_keys and not any(_is_filled(row.get(key)) for key in test_keys):
             raise SystemExit(
@@ -197,7 +210,7 @@ def _check_rows_complete_on_disk(name: str, out_path: Path) -> None:
             if not line:
                 continue
             row = json.loads(line)
-            if not any(_is_filled(row.get(key)) for key in PROMPT_KEY_CANDIDATES):
+            if _missing_problem(row):
                 raise SystemExit(
                     f"[FAIL] {name}: {out_path} row {i} has an empty problem statement; regenerate it "
                     "with --overwrite 1."
@@ -269,9 +282,25 @@ def _load_hf_rows(src: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
 # -----------------------------
 
 
+def shown_problem(statement: Any, tests: Iterable[Any]) -> str:
+    """
+    What the agents read: the statement, then the tests it shows, in the wording of the
+    MBPP paper's prompt. Empty when there is no statement or no test to show.
+
+    The statement alone does not name the function to write, and the tests call it by
+    name, so a program written from the statement alone fails every test with a NameError.
+    """
+    text = str(statement or "")
+    shown = "\n".join(str(test) for test in tests)
+    if not text.strip() or not shown.strip():
+        return ""
+    return f"{text}\nYour code should pass these tests:\n\n{shown}"
+
+
 def _canon_mbpp_row(x: Dict[str, Any], source: str) -> Dict[str, Any]:
     return {
         "task_id": x.get("task_id"),
+        "input": shown_problem(x.get("text"), x.get("test_list") or []),
         "text": x.get("text"),
         "code": x.get("code"),
         "test_list": x.get("test_list"),
@@ -547,6 +576,18 @@ def _c3_oracle(num1, num2):
 }
 
 
+def _docstring_lines(prompt: Any) -> List[str]:
+    """The non-empty lines of an EvalPlus docstring prompt, stripped."""
+    text = str(prompt or "")
+    marker = '"""'
+    start = text.find(marker)
+    if start >= 0:
+        rest = text[start + len(marker):]
+        end = rest.find(marker)
+        text = rest if end < 0 else rest[:end]
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
 def mbpp_plus_statement(prompt: Any) -> str:
     """
     The problem statement of one EvalPlus task, taken out of its docstring prompt.
@@ -557,21 +598,13 @@ def mbpp_plus_statement(prompt: Any) -> str:
     the gate comparing a docstring against a sentence, which matches nothing at all and
     reports a clean file whatever the file holds.
     """
-    text = str(prompt or "")
-    marker = '"""'
-    start = text.find(marker)
-    if start >= 0:
-        rest = text[start + len(marker):]
-        end = rest.find(marker)
-        text = rest if end < 0 else rest[:end]
-
-    kept: List[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("assert"):
-            continue
-        kept.append(stripped)
+    kept = [line for line in _docstring_lines(prompt) if not line.startswith("assert")]
     return " ".join(" ".join(kept).split())
+
+
+def mbpp_plus_examples(prompt: Any) -> List[str]:
+    """The assertions EvalPlus shows inside its prompt: one per task, a call of the entry point."""
+    return [line for line in _docstring_lines(prompt) if line.startswith("assert")]
 
 
 def python_literal(value: Any) -> str:
@@ -785,6 +818,7 @@ def canon_mbpp_plus_row(task: Dict[str, Any], source: str) -> Dict[str, Any]:
     EvalPlus key on the left, the key a consumer of this repository reads on the right:
 
       prompt              -> text              (the statement, out of the docstring)
+      prompt              -> input             (the statement and the assertion EvalPlus shows)
       canonical_solution  -> code              (with the prompt, as EvalPlus runs it)
       entry_point         -> entry_point
       atol                -> atol
@@ -814,15 +848,24 @@ def canon_mbpp_plus_row(task: Dict[str, Any], source: str) -> Dict[str, Any]:
             f"{MBPP_PLUS_ASSERT_BUDGET} the evaluator allows one task."
         )
 
+    setup = mbpp_plus_setup_code(task, inputs=inputs, name=name)
+    statement = mbpp_plus_statement(task.get("prompt"))
+    shown = shown_problem(statement, mbpp_plus_examples(task.get("prompt")))
+    if entry not in shown:
+        raise SystemExit(
+            f"[FAIL] {name}: its tests call {entry}, which the problem as the agents read it does not name."
+        )
+
     return {
         "task_id": task_id,
-        "text": mbpp_plus_statement(task.get("prompt")),
+        "input": shown,
+        "text": statement,
         "code": str(task.get("prompt") or "") + str(task.get("canonical_solution") or ""),
         "entry_point": entry,
         "atol": task.get("atol", 0),
         "n_base_inputs": len(base_inputs),
         "n_plus_inputs": len(plus_inputs),
-        "test_setup_code": mbpp_plus_setup_code(task, inputs=inputs, name=name),
+        "test_setup_code": setup,
         "test_list": tests,
         "timeout_s": MBPP_PLUS_TIMEOUT_S,
         "source": source,

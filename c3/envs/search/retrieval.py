@@ -29,17 +29,13 @@ import re
 import sys
 from typing import List, Optional, Tuple
 
+from c3.utils.text_sanitize import without_end_of_turn
+
 TOKEN = re.compile(r"[a-z0-9]+")
 K1 = 1.5
 B = 0.75
 METHOD = "lucene"
 TOP = 3
-# The text of the model's two end-of-turn tokens. The generation path samples with skip_special_tokens off and
-# include_stop_str_in_output on (c3/protocol/rollout_generator.py), so a message that stopped on one carries it at its
-# end; the measurement path's engine leaves it out (c3/analysis/replay.py).
-END_OF_TURN = ("<|im_end|>", "<|endoftext|>")
-# record_output (c3/protocol/tools.py) appends a return to its message after one newline
-RESULTS_START = "\n<results>\n"
 
 
 def tokens(text: str) -> List[str]:
@@ -48,14 +44,6 @@ def tokens(text: str) -> List[str]:
 
 def document(title: str, text: str) -> str:
     return title + " " + text
-
-
-def without_end_of_turn(message: str) -> str:
-    """The message without the end-of-turn token's text at its end."""
-    for end in END_OF_TURN:
-        if message.endswith(end):
-            return message[: -len(end)]
-    return message
 
 
 def last_pair(text: str, open_tag: str, close_tag: str) -> Optional[str]:
@@ -71,13 +59,6 @@ def query_of(message: str) -> Tuple[str, bool]:
     text = without_end_of_turn(message)
     inside = last_pair(text, "<search>", "</search>")
     return (text, False) if inside is None else (inside, True)
-
-
-def split_output(recorded: str) -> Tuple[str, Optional[str]]:
-    """A tool role's recorded output as (its message, the <results> block appended to it), or (recorded, None) when
-    no block was appended."""
-    at = recorded.rfind(RESULTS_START)
-    return (recorded, None) if at < 0 else (recorded[:at], recorded[at + 1:])
 
 
 def build(library: str, index: str) -> None:
