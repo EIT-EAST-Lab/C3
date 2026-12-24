@@ -2,7 +2,7 @@
 """
 c3.credit.provider
 
-Rule-B C3 credit provider.
+The C3 credit provider.
 
 Computes per-node scalar advantages on a prefix-tree rollout using within-group baselines
 (grouped by adv_group_id).
@@ -226,7 +226,7 @@ def _check_group_size(
 
 
 class C3CreditProvider:
-    """Rule-B C3 advantage provider (prefix-only Q views)."""
+    """The C3 advantage provider (prefix-only Q views)."""
 
     _PREFIX_SCOPE: str = "topo_prefix"
     _VARIANTS = {"reward_only", "value_only", "value_assisted"}
@@ -238,7 +238,7 @@ class C3CreditProvider:
         args: Any,
         roles: Sequence[RoleSpec],
         q_critic: Any,
-        generate_for_roles=None,  # kept for ctor compatibility; unused in Rule-B
+        generate_for_roles=None,  # kept for ctor compatibility; unused
         critic_preamble_path: str = "",
     ):
         self.args = args
@@ -343,10 +343,10 @@ class C3CreditProvider:
             tree_groups and (not isinstance(tree_groups[0], dict) or "node_refs" not in tree_groups[0])
         ):
             raise RuntimeError(
-                "[C3][FAIL-FAST] compute expects Rule-B tree_groups from materialize_c3_tree_groups()."
+                "[C3][FAIL-FAST] compute expects tree_groups from materialize_c3_tree_groups()."
             )
         if experiences is None:
-            raise RuntimeError("[C3][FAIL-FAST] experiences is required for Rule-B routing.")
+            raise RuntimeError("[C3][FAIL-FAST] experiences is required: the advantages are routed back to them.")
 
         cfg = cfg or {}
         no_replay = bool(getattr(self.args, "c3_no_replay", False))
@@ -365,7 +365,7 @@ class C3CreditProvider:
         }
         bad = removed_cfg_keys.intersection(cfg.keys())
         if bad:
-            raise RuntimeError(f"[C3][FAIL-FAST] Unsupported/removed C3 config keys in Rule-B provider: {sorted(bad)}")
+            raise RuntimeError(f"[C3][FAIL-FAST] Unsupported/removed C3 config keys: {sorted(bad)}")
 
         # Throughput overrides only.
         self.critic_ctx_limit = int(cfg.get("critic_ctx_limit", self.critic_ctx_limit) or self.critic_ctx_limit)

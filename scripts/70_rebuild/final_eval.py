@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Run the evaluation of record on one trained policy and write its record.
+"""Run the final evaluation on one trained policy and write its record.
 
-This is the evaluation the main table is read off, run once per model after
-training has finished. It is `eval_probe.py` with one thing added: the number of
-samples per problem is per suite here, and one evaluation run has exactly one
-sample count, so the suites are split into one run per sample count.
+This is the evaluation the tables of trained models are read off, run after training
+has finished. The defaults are the protocol of the long-generation run (Table 7); the
+5-seed runs (Tables 2 and 8) pass their own task file, `--generate_max_len 512` and
+k = 1 for every suite, see scripts/70_rebuild/README.md. It is `eval_probe.py` with one
+thing added: the number of samples per problem is per suite here, and one evaluation run
+has exactly one sample count, so the suites are split into one run per sample count.
 
 The estimator is avg@k. Every problem is sampled k times, its score is the mean
 of those k rewards, and the accuracy of a suite is the mean of its problem
@@ -21,17 +23,13 @@ rewards to (problems, k) with that one k. Two suites at different k cannot ride
 in one run. So this driver groups the suites by k, writes one generated task
 file per group that carries only that group's suites and is otherwise the task
 file it came from, and runs one evaluation per group through the same path
-`eval_probe.py` uses: `scripts/50_eval/paper_main_results.sh one` in its direct
-mode, which runs `openrlhf.cli.train_ppo_ray --eval_only` with the learning
-rates at zero.
+`eval_probe.py` uses: `scripts/50_eval/paper_main_results.sh one`, which runs
+`openrlhf.cli.train_ppo_ray --eval_only` with the learning rates at zero.
 
 Decoding: temperature 0.7, top-p 0.8, top-k 20, which is the sampling setting of
-the training rollouts, and a generation cap of 2048 tokens for training and
-evaluation alike. Every suite of the protocol is sampled, the two saturation
-controls included. A group at k=1 would be decoded greedily (temperature 0),
-where the nucleus and top-k cut-offs do not apply; the shipped sample counts
-have no such group, and k=1 stays available as a value rather than as the
-reading of any suite.
+the training rollouts, and a generation cap of 2048 tokens, the cap of the
+long-generation run. A group at k=1 is decoded greedily (temperature 0), where the
+nucleus and top-k cut-offs do not apply; that is how the 5-seed runs are read.
 
 What comes out, per suite, in the evaluation record:
 
@@ -44,12 +42,17 @@ What comes out, per suite, in the evaluation record:
                     convention `eval_probe.py` reports and with the same caveat:
                     it is binomial over problem times sample draws, so it is
                     narrower than a cluster-aware interval whenever k > 1
+    n_exact_match   draws the task's scorer could not compare, scored by exact
+                    match instead
     per_question    the k rewards of every problem, in dump order
 
+The record is not `ok` when a suite has fewer problems than its file, when a draw
+has no reward, or when the accuracy differs from the one the trainer logged.
+
 AIME24 and AIME25 are also merged into one `AIME` entry of 60 problems, which is
-the suite the main table reports. The merge is the mean over the 60 problem
-scores, so it is not the mean of the two suite accuracies unless the two suites
-have the same number of problems.
+the suite Table 7 reports. The merge is the mean over the 60 problem scores, so it
+is not the mean of the two suite accuracies unless the two suites have the same
+number of problems.
 
 Examples:
 
@@ -247,12 +250,10 @@ def plan_groups(args: argparse.Namespace) -> List[EvalGroup]:
         if args.only and args.only != label:
             continue
 
-        # A single sample per problem is the greedy reading; the sampling
-        # profile is for everything else. No suite of the shipped protocol asks
-        # for k=1, so this branch is what a k of 1 would mean rather than the
-        # reading of anything in the main table. The profile only picks the
-        # directory the artifacts land in, so both numbers are written into the
-        # command either way.
+        # A single sample per problem is the greedy reading, which is how the
+        # 5-seed runs are evaluated; the sampling profile is for everything else.
+        # The profile only picks the directory the artifacts land in, so both
+        # numbers are written into the command either way.
         if k == 1:
             profile, temperature = "greedy", 0.0
             top_p: Optional[float] = None
@@ -366,7 +367,7 @@ def group_task_document(
     *,
     roles_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """The task document of one group: the main task with its suites narrowed."""
+    """The task document of one group: the source task with its suites narrowed."""
     spec = copy.deepcopy(main_spec)
     environment = spec.get("environment")
     if not isinstance(environment, dict):
@@ -435,15 +436,13 @@ def write_group_task(group: EvalGroup, *, main_task: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
-def row_pred_method(row: Dict[str, Any]) -> Optional[str]:
+def _answering_role(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
-    How the scorer extracted the answer of one generation, or None.
+    The reward detail of the answering role of one generation, or None.
 
-    The multi-agent branch of the evaluation dump carries the reward detail of
-    the answering role as `reward_info_json`, a JSON string written by
-    `c3.envs.math.reward.score_math`, whose `per_role` list holds one entry per
-    scored role. The answering role is the first entry, and its `pred_method` is
-    `boxed` when the answer came out of a `\\boxed{...}`.
+    The multi-agent branch of the evaluation dump carries it as `reward_info_json`,
+    a JSON string written by `c3.envs.math.reward.score_math`, whose `per_role` list
+    holds one entry per scored role, the answering role first.
     """
     raw: Any = row.get("reward_info_json")
     if isinstance(raw, (list, tuple)):
@@ -469,11 +468,18 @@ def row_pred_method(row: Dict[str, Any]) -> Optional[str]:
     per_role = info.get("per_role")
     if not isinstance(per_role, (list, tuple)) or not per_role:
         return None
-    first = per_role[0]
-    if not isinstance(first, dict):
-        return None
-    method = first.get("pred_method")
+    return per_role[0] if isinstance(per_role[0], dict) else None
+
+
+def row_pred_method(row: Dict[str, Any]) -> Optional[str]:
+    """How the scorer extracted the answer, `boxed` for a `\\boxed{...}`, or None."""
+    method = (_answering_role(row) or {}).get("pred_method")
     return None if method is None else str(method)
+
+
+def row_fell_back(row: Dict[str, Any]) -> bool:
+    """Whether the task's scorer could not compare the answer and exact match scored it."""
+    return bool((_answering_role(row) or {}).get("backend_fallback_reason"))
 
 
 def summarize_dump(rows: Sequence[Dict[str, Any]], *, k: int) -> Dict[str, Dict[str, Any]]:
@@ -492,6 +498,7 @@ def summarize_dump(rows: Sequence[Dict[str, Any]], *, k: int) -> Dict[str, Dict[
                 "n_missing_reward": 0,
                 "n_missing_question_id": 0,
                 "n_non_binary_reward": 0,
+                "n_exact_match": 0,
                 "successes": 0,
                 "n_boxed": 0,
                 "n_with_pred_method": 0,
@@ -523,6 +530,7 @@ def summarize_dump(rows: Sequence[Dict[str, Any]], *, k: int) -> Dict[str, Dict[
                 order.append(question_id)
             questions[question_id].append(reward)
 
+            bucket["n_exact_match"] += int(row_fell_back(row))
             method = row_pred_method(row)
             if method is None:
                 bucket["n_without_pred_method"] += 1
@@ -554,6 +562,7 @@ def summarize_dump(rows: Sequence[Dict[str, Any]], *, k: int) -> Dict[str, Dict[
             "n_missing_reward": bucket["n_missing_reward"],
             "n_missing_question_id": bucket["n_missing_question_id"],
             "n_non_binary_reward": bucket["n_non_binary_reward"],
+            "n_exact_match": bucket["n_exact_match"],
             "successes": bucket["successes"],
             "accuracy": accuracy,
             "wilson95": {"low": low, "high": high},
@@ -625,6 +634,7 @@ def merged_block(name: str, parts: Sequence[str], suites: Dict[str, Dict[str, An
         "n_missing_reward": sum(int(suites[part]["n_missing_reward"]) for part in present),
         "n_missing_question_id": sum(int(suites[part]["n_missing_question_id"]) for part in present),
         "n_non_binary_reward": sum(int(suites[part]["n_non_binary_reward"]) for part in present),
+        "n_exact_match": sum(int(suites[part]["n_exact_match"]) for part in present),
         "successes": successes,
         "accuracy": accuracy,
         "wilson95": {"low": low, "high": high},
@@ -644,8 +654,30 @@ def merged_block(name: str, parts: Sequence[str], suites: Dict[str, Dict[str, An
     return block
 
 
-def summarize_group(group: EvalGroup) -> Dict[str, Any]:
-    """One group's block of the record, including why it is empty when it is."""
+def problems_in_files(task_path: Path) -> Dict[str, int]:
+    """How many problems each evaluation suite of a task file has, for the files that are there."""
+    with task_path.open("r", encoding="utf-8") as handle:
+        environment = (yaml.safe_load(handle) or {}).get("environment") or {}
+    out: Dict[str, int] = {}
+    for entry in environment.get("eval_suites") or []:
+        if not isinstance(entry, dict) or not str(entry.get("path") or "").endswith(".jsonl"):
+            continue
+        path = Path(str(entry["path"]))
+        path = path if path.is_absolute() else REPO_ROOT / path
+        if not path.is_file():
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            count = sum(1 for line in handle if line.strip())
+        limit = entry.get("limit")
+        out[str(entry.get("name"))] = count if limit is None else min(count, int(limit))
+    return out
+
+
+def summarize_group(group: EvalGroup, *, n_in_file: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """One group's block of the record, including why it is empty when it is.
+
+    `n_in_file` is the number of problems each suite's file holds (`problems_in_files`).
+    """
     block: Dict[str, Any] = {
         "label": group.label,
         "k": group.k,
@@ -707,6 +739,22 @@ def summarize_group(group: EvalGroup) -> Dict[str, Any]:
             "rows points at the trainer log for this run."
         )
     for name, values in sorted(block["suites"].items()):
+        expected = (n_in_file or {}).get(name)
+        values["n_questions_in_file"] = expected
+        if expected is not None and values["n_questions"] != expected:
+            block["problems"].append(
+                f"{name}: the run covered {values['n_questions']} of the {expected} problems of the file"
+            )
+        if values["n_missing_reward"]:
+            block["problems"].append(
+                f"{name}: {values['n_missing_reward']} of {values['n_draws']} generations carry no reward, "
+                "and the accuracy leaves them out"
+            )
+        if values.get("accuracy_matches_trainer") is False:
+            block["problems"].append(
+                f"{name}: the accuracy is {values['accuracy']:.6f} here and "
+                f"{values['accuracy_logged_by_trainer']:.6f} in the trainer's log"
+            )
         if values["n_questions_off_k"]:
             block["problems"].append(
                 f"{name}: {values['n_questions_off_k']} of {values['n_questions']} problems did not carry "
@@ -728,14 +776,17 @@ def build_record(groups: Sequence[EvalGroup], args: argparse.Namespace) -> Dict[
         "generate_max_len": int(args.generate_max_len),
         "prompt_max_len": int(args.prompt_max_len),
         "k_by_suite": {name: int(k) for name, k in sorted(parse_k_by_suite(args.k_by_suite).items())},
+        "extra_args": os.environ.get("FINAL_EVAL_EXTRA_ARGS", "").strip(),
+        "summarize_only": bool(args.summarize_only),
         "groups": {},
         "suites": {},
     }
 
     problems: List[str] = []
     suites: Dict[str, Dict[str, Any]] = {}
+    n_in_file = problems_in_files(task_path)
     for group in groups:
-        block = summarize_group(group)
+        block = summarize_group(group, n_in_file=n_in_file)
         record["groups"][group.label] = block
         problems.extend(f"{group.label}: {p}" for p in block.get("problems", []))
         for name, values in block["suites"].items():
@@ -801,7 +852,7 @@ def run_one(group: EvalGroup, *, timeout_s: float) -> Optional[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python scripts/70_rebuild/final_eval.py",
-        description="Run the evaluation of record on one policy and write its evaluation record.",
+        description="Run the final evaluation on one policy and write its evaluation record.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--policy", required=True, help="Model directory or hub id of the policy under evaluation.")
@@ -844,7 +895,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--summarize_only",
         action="store_true",
-        help="Skip the evaluations and summarize artifacts that are already on disk.",
+        help="Skip the evaluations and summarize artifacts that are already on disk. The policy, seed and "
+        "limits of the record are then the ones given here, not read from the artifacts.",
     )
     return parser
 

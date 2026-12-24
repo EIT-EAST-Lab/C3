@@ -8,9 +8,9 @@ implementation audit.
 
 Reference implementation for the paper **The Trace Is the State: Exact Credit Assignment for LLM Agent Teams**.
 
-Paper status: preprint on arXiv as [2603.06859](https://arxiv.org/abs/2603.06859), under review. The companion project page is at [eit-east-lab.github.io/C3](https://eit-east-lab.github.io/C3/).
+Paper status: accepted at ICLR 2027; on arXiv as [2603.06859](https://arxiv.org/abs/2603.06859). The companion project page is at [eit-east-lab.github.io/C3](https://eit-east-lab.github.io/C3/).
 
-Repository version 0.3.1. See [CHANGELOG.md](../CHANGELOG.md) for what changed and why.
+Repository version 0.3.2. See [CHANGELOG.md](../CHANGELOG.md) for what changed and why.
 
 `C3` is a paper-aligned research codebase designed to support:
 
@@ -49,10 +49,10 @@ This repository includes standard open-source policy files:
 
 | | CPU tier | GPU tier |
 |---|---|---|
-| Hardware | any x86_64 machine, no GPU | NVIDIA GPUs |
+| Hardware | an x86_64 Linux machine, no GPU | the same with NVIDIA GPUs |
 | CUDA runtime | not used | CUDA 13 with `requirements/gpu.lock.txt` (torch 2.13.0, which pulls the CUDA 13 runtime wheels), CUDA 12.8 with `requirements/gpu-paper.lock.txt` (torch 2.9.0+cu128, the paper environment) |
 | Python | 3.11 | 3.11 |
-| Enables | unit tests, dataset preparation and verification, smoke tests, analysis and plotting tooling on stored run artifacts (loading a critic checkpoint needs the GPU tier with flash-attn), the release gate | everything above, plus training and full paper reproduction |
+| Enables | unit tests, dataset preparation and verification, smoke tests, the aggregation of stored results into the paper's tables, the release gate | everything above, plus training, rollout generation and the learned critic |
 | Lock file | `requirements/cpu.lock.txt` | `requirements/gpu.lock.txt` |
 
 Start with the CPU tier. It is enough to check that the repository works, to
@@ -70,7 +70,9 @@ python -m pip check
 ```
 
 The CPU build of PyTorch lives on PyTorch's own index; the required
-`--extra-index-url` line is inside the lock file. To resolve current versions
+`--extra-index-url` line is inside the lock file. The lock was resolved on Linux
+x86_64; PyTorch publishes no CPU build under that version name for macOS. To
+resolve versions for another platform, or current ones
 rather than the lock, use `python -m pip install -e ".[cpu,test]"`. On Linux that
 command resolves PyPI's default PyTorch wheel, which is the CUDA build; add
 `--extra-index-url https://download.pytorch.org/whl/cpu` to stay CPU-only.
@@ -97,11 +99,9 @@ The plain consequence: `import openrlhf.cli.train_ppo_ray` and
 `smoke.sh --tier gpu` do not need flash-attn, but a training run as scripted
 does, because the CLI's `--attn_implementation` defaults to
 `flash_attention_2` (`openrlhf/cli/train_ppo_ray_tooling.py`) and
-`scripts/40_train/paper_train.sh` does not override it. The analysis subcommand
-that loads a critic checkpoint also requests `flash_attention_2` and needs a GPU
-with flash-attn (`c3/analysis/analysis.py`); the rest of the analysis and
-plotting tooling runs on stored run artifacts and stays in the CPU tier. Install
-flash-attn on the GPU machine with `pip install -e ".[flash]" --no-build-isolation`
+`scripts/40_train/paper_train.sh` does not override it. The aggregation of
+stored results runs in the CPU tier. Install flash-attn on the GPU machine with
+`pip install -e ".[flash]" --no-build-isolation`
 before running `scripts/40_train`. That extra installs flash-attn and
 ring-flash-attn: ring attention (the sequence-packing path across ranks) needs
 both, and raises a `RuntimeError` naming the install command at the point of use.
@@ -161,23 +161,20 @@ printed.
 
 ### Base models
 
-While Transformers/vLLM will automatically download weights on first use, we provide a dedicated utility to pre-download and cache all required HuggingFace base models. This is highly recommended for reproducibility, offline clusters, or avoiding concurrent download races:
+Transformers and vLLM download weights on first use. To fetch the models ahead
+of time instead, for an offline cluster or so that several runs do not download
+the same files at once:
 
 ```bash
-# Log in to Hugging Face (required for gated models like Qwen)
-hf auth login
-
 # List the models, without downloading anything
 bash scripts/20_models/download_models.sh --dry_run 1
 
 # Pre-download the models of the paper: Qwen3-4B-Instruct-2507, Qwen3-8B and mmBERT-base
-bash scripts/20_models/download_models.sh --models paper --out_dir models
+bash scripts/20_models/download_models.sh --out_dir models
 ```
 
-`--models early` downloads the base models of the results registry
-([configs/main_results_registry.yaml](../configs/main_results_registry.yaml)),
-which belong to the evaluation protocol of the paper's earlier versions; the
-default, `all`, downloads both sets.
+None of these models is gated, so no login is needed. A Hugging Face token
+(`hf auth login`, or `HF_TOKEN`) only raises the download rate limits.
 
 ### Training recipes
 
@@ -210,9 +207,9 @@ all in [Evaluation Protocol](32_evaluation_protocol.md).
 ### Reliability and ablation drivers
 
 The drivers under [scripts/70_rebuild/](../scripts/70_rebuild/) measure the credit
-estimator itself on a frozen policy. They are not on the training path and they
-change nothing in it. Each one takes `--dry-run`, which prints the commands it
-would run and the cell count without a GPU or a model, so you can read the full
+estimator itself, with the policy held fixed. They are not on the training path and they
+change nothing in it. The cell drivers take `--dry-run`, which prints the commands
+they would run and the cell count without a GPU or a model, so you can read the full
 sweep before spending anything on it. What each driver is for is listed in
 [10_code_map.md](10_code_map.md#drivers).
 
@@ -222,14 +219,14 @@ python scripts/70_rebuild/e1_cells.py --model_root /models --dry-run
 
 # Run one E1 cell.
 python scripts/70_rebuild/e1_cells.py --model_root /models \
-    --results_root /abs/path/20_data/results --only a3/4b/3
+    --results_root /abs/path/results --only a3/4b/3
 
 # Print the two E3a commands and the cell count.
 python scripts/70_rebuild/e3a_cells.py --model_root /models --dry-run
 
 # Run one E3a cell.
 python scripts/70_rebuild/e3a_cells.py --model_root /models \
-    --results_root /abs/path/20_data/results --only empty
+    --results_root /abs/path/results --only empty
 
 # Print the two start-accuracy probe commands and stop.
 python scripts/70_rebuild/eval_probe.py --policy /models/Qwen3-4B-Instruct-2507 --dry-run
@@ -246,30 +243,6 @@ them; nothing trains on them. The default
 preparation run writes them, so no extra flag is needed; see
 [Data Sources](30_data_sources.md).
 
-### Workflows of the earlier paper versions
-
-The registry sweep and the analysis figures below implement the evaluation
-protocol of the paper's earlier versions (v1 and v2): greedy and pass@10 on the
-registry's Qwen2.5 base models, and the credit, influence and variance
-diagnostics. They are kept for those versions and do not produce the tables of
-the current one.
-
-```bash
-bash scripts/50_eval/paper_main_results.sh sweep \
-  --registry configs/main_results_registry.yaml \
-  --only_methods SFT
-```
-
-```bash
-bash scripts/60_analysis/paper_analysis_figs.sh fig2 \
-  --suite math \
-  --run_c3 ckpt/_runs/<C3_run_dir> \
-  --run_mappo ckpt/_runs/<MAPPO_run_dir> \
-  --run_magrpo ckpt/_runs/<MAGRPO_run_dir> \
-  --run_sft ckpt/_runs/_sft_main_results/<SFT_dir> \
-  --mappo_critic_ckpt <PATH_TO_MAPPO_CRITIC>
-```
-
 ## 6. Understand the implementation
 
 - quick repository navigation: [10_code_map.md](10_code_map.md)
@@ -283,14 +256,15 @@ Before publishing the repository, run:
 bash scripts/90_audit/pre_release.sh
 ```
 
-Single-command preflight:
+Single-command preflight. By default it downloads and prepares every dataset
+under `data/`; pass `--skip_data_strict 1` to stay offline:
 
 ```bash
 bash scripts/30_smoke/preflight_repro.sh --task math
 ```
 
 The release surface must not include local generated directories such as `data/`,
-`artifacts/`, `ckpt/`, `runs/`, `wandb/`, or `models/`. See
+`artifacts/`, `results/`, `ckpt/`, `runs/`, `wandb/`, or `models/`. See
 [50_release_policy.md](50_release_policy.md).
 
 For the full local release gate, which runs on a CPU machine, use:

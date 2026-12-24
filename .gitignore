@@ -143,3 +143,4 @@ dmypy.json
 # Local caches / artifacts (not shipped)
 /models/
 /artifacts/
+/results/

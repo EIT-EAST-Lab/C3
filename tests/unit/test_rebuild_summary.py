@@ -1,7 +1,6 @@
 # tests/unit/test_rebuild_summary.py
 """One summary.json implementation for the whole rebuild package.
 
-The maintainers' decision of 2026-09-15 merged the two writers this package used to have:
 `c3.analysis.rebuild.summary` holds the document, and the E1 family's
 `SummaryBuilder` is a collecting wrapper around it. These tests check that the
 two paths agree on the top-level shape and on the three conventions that used to
@@ -42,10 +41,10 @@ def manifest():
 def entries():
     """The same two keys as the collecting path stores them."""
     return {
-        KEY: {"value": 0.87, "n": 96, "source": ["20_data/results/E1/a2/4b/sweep_n4/"
+        KEY: {"value": 0.87, "n": 96, "source": ["results/E1/a2/4b/sweep_n4/"
                                                  "buckets.jsonl"],
               "note": "excluded 4/100 groups"},
-        OTHER: {"value": 0.91, "n": 98, "source": ["20_data/results/E1/a2/4b/sweep_n8/"
+        OTHER: {"value": 0.91, "n": 98, "source": ["results/E1/a2/4b/sweep_n8/"
                                                    "buckets.jsonl"],
                 "note": ""},
     }
@@ -85,12 +84,12 @@ def test_both_paths_write_the_same_document():
     assert list(collected["keys"]) == sorted(entries())
     assert collected["keys"][KEY] == {
         "value": 0.87, "n": 96, "unit": "spearman",
-        "source": ["20_data/results/E1/a2/4b/sweep_n4/buckets.jsonl"],
+        "source": ["results/E1/a2/4b/sweep_n4/buckets.jsonl"],
         "note": "excluded 4/100 groups"}
 
 
 # -----------------------------------------------------------------------------
-# 2. the three conventions the maintainers' decision fixed
+# 2. the three conventions
 # -----------------------------------------------------------------------------
 
 
@@ -132,7 +131,7 @@ def test_an_empty_note_is_left_out():
 
 
 # -----------------------------------------------------------------------------
-# 3. the refusals (results layout revision 2)
+# 3. the refusals
 # -----------------------------------------------------------------------------
 
 
@@ -162,14 +161,14 @@ def test_both_paths_refuse_a_verdict_key(capsys):
                                     KEY: {"value": 0.87, "n": 96, "source": ["x"]}}, man)
     assert set(direct["keys"]) == {KEY}
     err = capsys.readouterr().err
-    assert err.count("skip %s: verdict key, the maintainers decide it" % VERDICT) == 2
+    assert err.count("skip %s: a verdict key, which no script writes" % VERDICT) == 2
 
 
 def test_key_refusal_is_the_one_rule():
     man = manifest()
     assert summary.key_refusal(KEY, man) is None
     assert summary.key_refusal("E1.not.a.key", man) == "not a manifest key"
-    assert summary.key_refusal(VERDICT, man) == "verdict key, the maintainers decide it"
+    assert summary.key_refusal(VERDICT, man) == "a verdict key, which no script writes"
 
 
 def test_a_refusal_does_not_stop_the_aggregation(tmp_path, capsys):
@@ -223,61 +222,60 @@ def test_load_manifest_reads_the_flat_file(tmp_path):
         summary.load_manifest(broken)
 
 
-def test_source_path_cuts_at_the_data_root(tmp_path):
-    inside = os.path.join(str(tmp_path), "20_data", "results", "E1", "buckets.jsonl")
-    assert summary.source_path(inside) == "20_data/results/E1/buckets.jsonl"
+def test_source_path_cuts_at_the_results_tree(tmp_path):
+    inside = os.path.join(str(tmp_path), "results", "E1", "buckets.jsonl")
+    assert summary.source_path(inside) == "results/E1/buckets.jsonl"
     assert summary.source_path("some/other/place.jsonl") == "some/other/place.jsonl"
+    assert summary.source_path("some\\other\\place.jsonl") == "some/other/place.jsonl"
 
 
 # -----------------------------------------------------------------------------
-# 5. the source shape, on both paths (2026-09-15)
+# 5. the source shape, on both paths
 #
 # The E1 family joins a results root with a cell's sub-path; the other family
-# passes a whole path. Before this the E1 join kept the root as the caller
-# spelled it, so aggregating by absolute path wrote the operator's own machine
-# path into the summary of every cell.
+# passes a whole path. Neither writes the machine path of the results tree.
 # -----------------------------------------------------------------------------
 
 
 def test_the_two_source_functions_agree_on_absolute_and_relative_input(tmp_path):
     parts = ("E1", "a2", "4b", "sweep_n4", "buckets.jsonl")
-    want = "20_data/results/" + "/".join(parts)
+    want = "results/" + "/".join(parts)
 
-    absolute = os.path.join(str(tmp_path), "20_data", "results")
+    absolute = os.path.join(str(tmp_path), "results")
     assert aggregate_e1.source_path(absolute, *parts) == want
     assert aggregate_e1.source_path(absolute.replace("\\", "/"), *parts) == want
-    assert aggregate_e1.source_path("20_data/results", *parts) == want
-    assert aggregate_e1.source_path("./20_data/results", *parts) == want
+    assert aggregate_e1.source_path("results", *parts) == want
+    assert aggregate_e1.source_path("./results", *parts) == want
     # the whole-path function, handed the same file, says the same thing
     assert summary.source_path(os.path.join(absolute, *parts)) == want
 
 
-def test_the_join_keeps_a_root_that_has_no_data_segment(tmp_path):
-    """Outside a 20_data tree there is nothing to cut at, so the path stays as
+def test_the_join_keeps_a_root_that_has_no_results_segment(tmp_path):
+    """Outside a results tree there is nothing to cut at, so the path stays as
     spelled. The unit tests of the aggregation live in such a tree."""
     root = os.path.join(str(tmp_path), "elsewhere")
     joined = aggregate_e1.source_path(root, "E1", "buckets.jsonl")
     assert joined == root.replace("\\", "/") + "/E1/buckets.jsonl"
 
 
-def test_the_last_data_segment_is_the_one_cut_at(tmp_path):
-    nested = os.path.join(str(tmp_path), "20_data", "mirror", "20_data", "results")
+def test_the_last_results_segment_is_the_one_cut_at(tmp_path):
+    nested = os.path.join(str(tmp_path), "results", "mirror", "results")
     assert aggregate_e1.source_path(nested, "E1", "buckets.jsonl") == \
-        "20_data/results/E1/buckets.jsonl"
+        "results/E1/buckets.jsonl"
 
 
 # -----------------------------------------------------------------------------
-# 6. the extra top-level fields (2026-09-15)
+# 6. the extra top-level fields
 # -----------------------------------------------------------------------------
 
 
 def test_extra_fields_sit_beside_experiment_and_cannot_overwrite_the_shape():
     man = manifest()
     doc = summary.build_summary("E1", "script", entries(), man,
-                                extra={"results_root": "20_data/results/E1",
+                                extra={"results_root": "results/E1",
                                        "key_prefix": "E1"})
     assert list(doc) == ["experiment", "results_root", "key_prefix", "generated_by", "keys"]
-    assert doc["results_root"] == "20_data/results/E1"
+    assert doc["results_root"] == "results/E1"
 
     for reserved in summary.RESERVED_TOP_LEVEL:
         with pytest.raises(ValueError):

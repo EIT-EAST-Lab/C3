@@ -145,13 +145,11 @@ class DeepspeedStrategy(ABC):
         optim_params = get_optimizer_grouped_parameters(model, kwargs["weight_decay"])
         if os.environ.get("OPENRLHF_TORCH_ADAM", "") == "1":
             # FusedAdam and DeepSpeedCPUAdam are C++/CUDA extensions that DeepSpeed compiles at
-            # first use, which needs ninja and a CUDA toolchain on the machine. A container that
-            # ships torch wheels but no nvcc cannot build either,
-            # so this switch takes torch's own AdamW: the same update rule (FusedAdam runs in
-            # adam_w_mode by default), only not fused. The variable is forwarded to the Ray
-            # workers by train_ppo_ray_tooling._ray_runtime_env_vars. (torch.optim is spelled
-            # out because `optim` is also the local assigned below, and a bare `optim.AdamW`
-            # here reads that unassigned local: UnboundLocalError on the first launch.)
+            # first use, which needs ninja and a CUDA toolchain on the machine. Where there is
+            # no nvcc, this switch takes torch's own AdamW: the same update rule (FusedAdam runs
+            # in adam_w_mode by default), only not fused. The variable is forwarded to the Ray
+            # workers by train_ppo_ray_tooling._collect_runtime_env_vars. (torch.optim is spelled
+            # out because `optim` is also the local assigned below.)
             return torch.optim.AdamW(optim_params, **kwargs)
         AdamOptimizer = DeepSpeedCPUAdam if self.adam_offload else FusedAdam
         optim = AdamOptimizer(optim_params, **kwargs)
@@ -258,7 +256,7 @@ class DeepspeedStrategy(ABC):
             dist_init_required=True,
         )
 
-        # --- HARD FIX: avoid huge temp allocation from DS grad prescale ---
+        # Prescale gradients in place.
         # Some DS versions do: return grad / gradient_accumulation_steps() (out-of-place)
         # inside _backward_prologue_per_tensor, which can allocate multi-GB tensors and OOM,
         # especially when vLLM holds large GPU memory.

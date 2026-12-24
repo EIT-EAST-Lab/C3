@@ -17,8 +17,8 @@ environment:
       weight: 1.0
       limit: null
 
-  # Evaluation: the five main-table suites of math.yaml, plus the screened
-  # question pool this workflow is measured on.
+  # Evaluation: the five suites of math.yaml, plus the question
+  # pool this workflow is measured on.
   eval_suites:
     - name: "MATH500"
       path: "data/MATH500/test.jsonl"

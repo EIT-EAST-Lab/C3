@@ -11,11 +11,10 @@ training file with every evaluation file. Any non-empty intersection is a
 contamination bug: the reported numbers would then be measured on problems the
 model was trained on.
 
-It exists because that bug already happened here, twice, and both times a
-silent fallback hid it: a training artifact pinned to a mirror that shipped the
-whole benchmark under the name of its train split, and an evaluation artifact
-prepared from a revision that had no test split at all. A mechanical check is
-cheap; reading the numbers wrong is not.
+Two mistakes it catches are a training artifact pinned to a mirror that ships
+the whole benchmark under the name of its train split, and an evaluation
+artifact prepared from a revision that has no test split. The comparison is word
+for word once whitespace is collapsed, so a reworded copy of a problem passes.
 
 Train and evaluation files are told apart by the manifest naming contract in
 docs/30_data_sources.md: an artifact whose name ends in `-train` is a training
@@ -44,10 +43,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 
-# Same order as QUESTION_KEY_CANDIDATES in scripts/10_data/prepare_math.py and
-# _PROMPT_KEY_CANDIDATES in c3/task/datasets.py: "the question" must
-# mean the same string in the gate and in what the trainer feeds the model.
-QUESTION_KEY_CANDIDATES: Tuple[str, ...] = ("input", "question", "problem", "prompt", "text")
+# _PROMPT_KEY_CANDIDATES of c3/task/datasets.py, copied so that this file needs the
+# standard library only: "the question" must mean the same string in the gate and in
+# what the trainer feeds the model. A test compares the two.
+QUESTION_KEY_CANDIDATES: Tuple[str, ...] = (
+    "input", "question", "problem", "prompt", "instruction", "query", "text",
+)
 
 TRAIN_NAME_SUFFIX = "-train"
 

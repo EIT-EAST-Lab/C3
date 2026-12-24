@@ -21,6 +21,18 @@ For the **single source of truth** on dataset IDs, pinned revisions, prepared ar
 
 ---
 
+## Math answer checking and role prompts: MARFT
+
+- Project: MARFT, Multi-Agent Reinforcement Fine-Tuning ([jwliao-ai/MARFT](https://github.com/jwliao-ai/MARFT); Liao et al., 2025)
+- License: Apache License 2.0
+- Used in:
+  - `c3/envs/math/backends/marft/verify_utils.py`, answer normalization and equality. The MARFT file builds on the answer checker of PRM800K ([openai/prm800k](https://github.com/openai/prm800k), MIT) and on the MATH release ([hendrycks/math](https://github.com/hendrycks/math), MIT).
+  - `c3/envs/math/backends/marft/math_verify.py`. The MARFT file carries "Copyright 2024 Bytedance Ltd. and/or its affiliates", Apache License 2.0.
+  - `configs/roles/math/`: the Reasoner, Actor and Verifier prompts are adapted from MARFT's math profiles.
+- Notes: Both Python files are modified; each states its origin and what was changed at the top.
+
+---
+
 ## Major software dependencies (non-exhaustive)
 
 C3 relies on the standard LLM training ecosystem, including (but not limited to):
@@ -51,7 +63,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
   - `data/MATH/test_full.jsonl`
   - `data/MATH/pool_informative.jsonl` (a subset of `data/MATH/test_full.jsonl`, selected by the id list in `configs/data/pool_informative_ids.json`)
   - `data/MATH500/test.jsonl`
-- License: see the upstream dataset cards; C3 does not redistribute raw data.
+- License: MIT for `EleutherAI/hendrycks_math`; the card of `HuggingFaceH4/MATH-500`, a subset of the same problems, states none.
 
 ### GSM8K
 
@@ -59,7 +71,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `openai/gsm8k` (`config: main`)
 - Prepared output:
   - `data/GSM8K/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: MIT.
 
 ### CMATH (train/test)
 
@@ -68,23 +80,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Prepared outputs (via `scripts/10_data/prepare_math.py`):
   - `data/CMATH/train.jsonl` (**from upstream `validation` split**, per manifest pin/notes)
   - `data/CMATH/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
-
-### HumanEval
-
-- Benchmark: HumanEval (see upstream dataset card for citation details)
-- Upstream HF ID (pinned in manifest): `openai/openai_humaneval`
-- Prepared output (via `scripts/10_data/prepare_code.py`):
-  - `data/HumanEval/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
-
-### APPS
-
-- Benchmark: APPS (see upstream dataset card for citation details)
-- Upstream HF ID (pinned in manifest): `codeparrot/apps`
-- Prepared output (via `scripts/10_data/prepare_code.py`):
-  - `data/APPS/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: CC BY 4.0.
 
 ### MBPP + MBPP+ (EvalPlus)
 
@@ -100,6 +96,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
   - Manifest pinned provenance tag: `evalplus@0.3.1`
   - Prepared output (via `scripts/10_data/prepare_code.py`):
     - `data/MBPP_PLUS/test.jsonl`
+- License: CC BY 4.0 for MBPP; Apache License 2.0 for EvalPlus ([evalplus/evalplus](https://github.com/evalplus/evalplus)).
 
 > Note on MBPP+ reproducibility:
 > - This release pins MBPP+ to an explicit EvalPlus version tag in the manifest.
@@ -109,7 +106,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 >   carries the statement, the reference solution and every input, and computes the
 >   expected value by running the reference while the test runs, so no EvalPlus output
 >   is redistributed and the comparison is EvalPlus's own.
-> - There is no fallback source since 0.2.4. See `docs/30_data_sources.md`.
+> - There is no fallback source. See `docs/30_data_sources.md`.
 
 ### Minerva-Math
 
@@ -117,7 +114,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `math-ai/minervamath`
 - Prepared output (via `scripts/10_data/prepare_math.py`):
   - `data/MINERVA_MATH/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: the dataset card states none.
 
 ### OlympiadBench
 
@@ -125,7 +122,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `math-ai/olympiadbench`
 - Prepared output (via `scripts/10_data/prepare_math.py`):
   - `data/OLYMPIADBENCH/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: the dataset card states none.
 
 ### AMC23
 
@@ -133,7 +130,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `math-ai/amc23`
 - Prepared output (via `scripts/10_data/prepare_math.py`):
   - `data/AMC23/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: the dataset card states none.
 
 ### AIME24
 
@@ -141,7 +138,7 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `math-ai/aime24`
 - Prepared output (via `scripts/10_data/prepare_math.py`):
   - `data/AIME24/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: Apache License 2.0.
 
 ### AIME25
 
@@ -149,11 +146,10 @@ The manifest also includes pinned upstream revisions and prepared-artifact SHA25
 - Upstream HF ID (pinned in manifest): `math-ai/aime25`
 - Prepared output (via `scripts/10_data/prepare_math.py`):
   - `data/AIME25/test.jsonl`
-- License: see the upstream dataset card; C3 does not redistribute raw data.
+- License: Apache License 2.0.
 
-> Note on the five entries above: they are evaluation only; the main task
-> evaluates on four of them since the evaluation protocol of 2026-09-15; nothing
-> trains on them. `scripts/10_data/prepare_math.py` prepares them by default
+> Note on the five entries above: they are evaluation only and nothing trains on
+> them. `scripts/10_data/prepare_math.py` prepares them by default
 > (`--prepare_candidate_benchmarks`, which defaults to `1`).
 
 ---

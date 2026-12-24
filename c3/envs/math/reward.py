@@ -9,7 +9,8 @@ Reward modes (meta["task_env_cfg"]["reward_mode"]):
 
 Backends (meta["task_env_cfg"]["math_backend"]):
   - simple: parsing + exact compare (default)
-  - marft: optional backend; failures fall back to simple (best-effort)
+  - marft: SymPy, and math-verify with `use_math_verify`. An answer it cannot compare
+    falls back to simple; a missing package raises `RewardBackendUnavailable`.
 
 API:
   score_math(*, prediction, label, meta) -> (reward, info)
@@ -17,9 +18,12 @@ API:
 
 from __future__ import annotations
 
+import importlib
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .parsing import normalize_math_answer, parse_math_answer
+from c3.envs.registry import RewardBackendUnavailable
 from c3.utils.text_sanitize import sanitize_math_solution_text
 
 
@@ -50,6 +54,31 @@ def _canon_backend(x: Any) -> str:
 
 def _s(text: Any) -> str:
     return "" if text is None else str(text)
+
+
+@lru_cache(maxsize=None)
+def _missing_packages(use_math_verify: bool) -> Tuple[str, ...]:
+    """What the `marft` backend needs and this environment cannot import."""
+    needed = {"sympy": "sympy", "pylatexenc": "pylatexenc"}
+    if use_math_verify:
+        needed["math_verify"] = "math-verify"
+    missing = []
+    for module, package in needed.items():
+        try:
+            importlib.import_module(module)
+        except Exception:
+            missing.append(package)
+    return tuple(missing)
+
+
+def _require_marft(use_math_verify: bool) -> None:
+    missing = _missing_packages(use_math_verify)
+    if missing:
+        raise RewardBackendUnavailable(
+            f"The task sets `math_backend: marft`, and {', '.join(missing)} cannot be imported. "
+            f"Install it with `pip install {' '.join(missing)}`, or set `math_backend: simple` "
+            "to score by exact match."
+        )
 
 
 # -----------------------------------------------------------------------------
@@ -193,6 +222,8 @@ def score_math(*, prediction: str, label: Optional[str] = None, meta: Optional[d
     mode = _canon_reward_mode(cfg.get("reward_mode", "strict"))
     backend_req = _canon_backend(cfg.get("math_backend", "simple"))
     use_math_verify = bool(cfg.get("use_math_verify", False))
+    if backend_req == "marft":
+        _require_marft(use_math_verify)
 
     info: Dict[str, Any] = {
         "env": "MathEnv",

@@ -6,7 +6,7 @@ The 5-seed runs: Table 2 and Table 8 of the paper, and the paired test of Table 
         --out summary.json [--table tables.md] [--manifest configs/results_keys_v3.json]
 
 The paper is "The Trace Is the State: Exact Credit Assignment for LLM Agent
-Teams" (arXiv:2603.06859v3). Its 5-seed runs train each method under 5
+Teams" (arXiv:2603.06859). Its 5-seed runs train each method under 5
 training seeds (`scripts/40_train/paper_train.sh`, `RECIPE=main` for the
 2-agent workflow and `RECIPE=a3` for the 3-agent one) and evaluate every trained
 model once, greedily, under a 512-token generation limit, on MATH500, AIME 2025,
@@ -49,12 +49,17 @@ its value, n (the training seeds behind it), unit and sources.
 Only the keys the `--manifest` defines are written; the default is
 `configs/results_keys_v3.json`, the keys of the paper with no values. Beside the
 keys, a `tables` block carries every number unrounded with the per-seed values
-it came from, and `problems` lists what does not match the protocol (a record
-at more than one sample per problem, or at a generation limit other than 512).
+it came from, and `problems` lists what does not match the protocol: a record at
+more than one sample per problem or at a generation limit other than 512, a
+record of another method or of another workflow than its directory says, a method
+without its 5 training seeds or without one of the 4 benchmarks, and a record of
+the arm that a paired comparison could not use because the seeds of the two
+methods differ.
 
 `--table` writes Tables 2, 8 and 10 as Markdown at the printed precision: one
 decimal for a mean and a standard deviation, two for a difference and its
-interval, and the p value tiers of `summary.format_p`.
+interval, and the p value tiers of `summary.format_p`. A row whose number of
+training seeds is not 5 says how many it has.
 
 The training-token column of Table 8 is not aggregated, and the key table has
 no key for it.
@@ -137,6 +142,10 @@ TESTED_ARM = "a2_4b"
 #: The evaluation of the 5-seed runs: one greedy sample per problem, 512 tokens.
 PROTOCOL_K = 1
 PROTOCOL_GENERATE_MAX_LEN = 512
+#: The training seeds of every method of the 5-seed runs.
+PROTOCOL_TRAIN_SEEDS = 5
+#: Arm directory -> the task files a record of that arm may have been evaluated on.
+ARM_TASKS = {"a2_4b": ("math_final_eval",), "a3_4b": ("math_final_eval_a3",)}
 
 EXPERIMENT = "E2main"
 SCRIPT = "c3.analysis.rebuild.aggregate_5seed"
@@ -162,9 +171,10 @@ def scan_records(results_root: str, *, stream=None) -> Tuple[List[Dict[str, Any]
     """(runs, broken): every readable record under the tree, and the damaged ones.
 
     A run is {arm, method, train_seed, eval_seed, path, accuracy_pct, k,
-    generate_max_len}; `accuracy_pct` maps a bench segment to percent and holds
-    the benches the record carries. Directories this layout does not define are
-    passed over with one line on stderr.
+    generate_max_len, record_method, record_task}; `accuracy_pct` maps a bench
+    segment to percent and holds the benches the record carries, and the last two
+    are what the record itself says it evaluated. Directories this layout does not
+    define are passed over with one line on stderr.
     """
     out_stream = stream if stream is not None else sys.stderr
     notes = _Notes(out_stream)
@@ -214,6 +224,8 @@ def scan_records(results_root: str, *, stream=None) -> Tuple[List[Dict[str, Any]
                         "accuracy_pct": accuracy,
                         "k": ks,
                         "generate_max_len": record.get("generate_max_len"),
+                        "record_method": record.get("method"),
+                        "record_task": record.get("task"),
                     })
     return runs, broken
 
@@ -332,9 +344,22 @@ def build_tables(runs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
 
 
 def protocol_problems(runs: Sequence[Mapping[str, Any]]) -> List[str]:
-    """Records that were not evaluated the way the 5-seed runs are."""
+    """Where the records are not the 5-seed runs: one line per mismatch."""
     problems: List[str] = []
+    seeds: Dict[Tuple[str, str], set] = {}
+    benches: Dict[Tuple[str, str], set] = {}
     for run in runs:
+        cell = (run["arm"], run["method"])
+        seeds.setdefault(cell, set()).add(run["train_seed"])
+        benches.setdefault(cell, set()).update(run["accuracy_pct"])
+        said = str(run.get("record_method") or "")
+        if said.lower() != run["method"]:
+            problems.append("%s: the record says method %r, its directory says %s"
+                            % (run["path"], said, run["method"]))
+        task = str(run.get("record_task") or "")
+        if task and Path(task).stem not in ARM_TASKS[run["arm"]]:
+            problems.append("%s: the record was evaluated on the task %s, the %s arm uses %s"
+                            % (run["path"], Path(task).stem, run["arm"], " or ".join(ARM_TASKS[run["arm"]])))
         off_k = sorted(bench for bench, k in run["k"].items() if k != PROTOCOL_K)
         if off_k:
             problems.append("%s: %s evaluated at k != %d (greedy is one sample per problem)"
@@ -342,6 +367,17 @@ def protocol_problems(runs: Sequence[Mapping[str, Any]]) -> List[str]:
         if run.get("generate_max_len") != PROTOCOL_GENERATE_MAX_LEN:
             problems.append("%s: generation limit %r, the 5-seed runs use %d"
                             % (run["path"], run.get("generate_max_len"), PROTOCOL_GENERATE_MAX_LEN))
+    for (arm, method), have in sorted(seeds.items()):
+        if len(have) != PROTOCOL_TRAIN_SEEDS:
+            problems.append("%s/%s: %d training seed(s), the 5-seed runs have %d"
+                            % (arm, method, len(have), PROTOCOL_TRAIN_SEEDS))
+        lacking = [bench for bench in BENCHES if bench not in benches[(arm, method)]]
+        if lacking:
+            problems.append("%s/%s: no accuracy on %s" % (arm, method, ", ".join(lacking)))
+    for arm in sorted({arm for arm, _method in seeds}):
+        if len({tuple(sorted(have)) for (a, _m), have in seeds.items() if a == arm}) > 1:
+            problems.append("%s: the methods do not carry the same training seeds, and a paired "
+                            "difference uses the shared ones only" % arm)
     return problems
 
 
@@ -452,7 +488,9 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
         lines.append("|---" * (len(titles) + 1) + "|")
         for method, cells in block["rows"].items():
             row = [_mean_std(cells.get(bench)) for bench in list(BENCHES) + [AVG_BENCH]]
-            lines.append("| %s | %s |" % (METHOD_NAMES[method], " | ".join(row)))
+            counts = sorted({cell["n"] for cell in cells.values()})
+            off = "" if counts == [PROTOCOL_TRAIN_SEEDS] else " (n = %s)" % ", ".join(str(c) for c in counts)
+            lines.append("| %s%s | %s |" % (METHOD_NAMES[method], off, " | ".join(row)))
         lines.append("")
 
     significance = tables.get("significance")
@@ -468,8 +506,9 @@ def render_markdown(tables: Mapping[str, Any]) -> str:
                         if pair["ci_lo"] is not None else "")
             raw = format_p(pair.get("p"))
             adjusted = format_p(pair.get("p_holm"))
-            lines.append("| %s | %s | %s | %s | %s |" % (
-                BENCHES[bench][1], _signed(pair["diff"]), interval,
+            off = "" if pair["n"] == PROTOCOL_TRAIN_SEEDS else " (n = %d)" % pair["n"]
+            lines.append("| %s%s | %s | %s | %s | %s |" % (
+                BENCHES[bench][1], off, _signed(pair["diff"]), interval,
                 "p %s" % raw if raw else "", "p %s" % adjusted if adjusted else ""))
         lines.append("")
     return "\n".join(lines)

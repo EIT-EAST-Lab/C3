@@ -169,7 +169,7 @@ def _replace_power(s: str) -> str:
 
 
 def normalize_expr(text: str) -> str:
-    """
+    r"""
     Normalize math expression for SymPy parsing (best-effort).
 
     Highlights:
@@ -180,7 +180,7 @@ def normalize_expr(text: str) -> str:
     s = "" if text is None else str(text)
     s = _strip_math_wrappers(s)
 
-    # trailing noise: rstrip then strip (Patch2)
+    # trailing noise: rstrip then strip
     s = s.strip()
     s = s.rstrip(_TRAIL_NOISE).strip()
 

@@ -4,8 +4,8 @@ Three things are pinned here, and none of them needs a GPU, a model or the
 `datasets` package.
 
 First, `scripts/70_rebuild/eval_probe.py`: the two commands it emits are what
-actually gets run on the platform, so the sample count, the temperature and the
-artifact paths are checked against the layout `scripts/50_eval/paper_main_results.sh`
+actually gets run, so the sample count, the temperature and the artifact paths
+are checked against the layout `scripts/50_eval/paper_main_results.sh`
 really writes. The probe overrides the profile defaults by repeating the flags,
 so a test also pins the argparse rule that makes the override work.
 
@@ -15,7 +15,7 @@ the per-suite aggregation is checked on both shapes the evaluation dump has.
 
 Third, the preparation functions of the five candidate benchmarks: their field
 mapping is checked on fixture rows shaped like the upstream ones, including the
-two OlympiadBench shapes that need a decision before the file can be built at all.
+two kinds of OlympiadBench row the scorer cannot compare.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ def test_artifact_paths_follow_the_layout_of_the_evaluation_script() -> None:
 
 def test_an_absolute_posix_root_keeps_its_leading_slash() -> None:
     """
-    The platform is Linux and its artifact root is an absolute path.
+    The artifact root of a run is an absolute path on Linux.
 
     A join that strips the leading slash turns `/data/ckpt/...` into
     `data/ckpt/...`, which resolves against whatever the working directory
@@ -590,7 +590,7 @@ def test_a_row_without_a_problem_statement_is_refused(monkeypatch: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# OlympiadBench: the two shapes that need a decision
+# OlympiadBench: the rows that are dropped
 # ---------------------------------------------------------------------------
 
 
@@ -607,42 +607,17 @@ OLYMPIAD_SINGLE = {
     "difficulty": "Competition",
 }
 
-OLYMPIAD_MULTI = dict(OLYMPIAD_SINGLE, id=1607, final_answer=["2", "3"], is_multiple_answer=True)
+# Upstream writes the several answers of a row inside one string of the list.
+OLYMPIAD_MULTI = dict(OLYMPIAD_SINGLE, id=1607, final_answer=["1,3,5"], is_multiple_answer=True)
 
 OLYMPIAD_UNIT = dict(OLYMPIAD_SINGLE, id=1608, final_answer=["12"], unit="km/h")
 
-
-def _olympiad_spec(multi: str, unit: str) -> Dict[str, Any]:
-    return _spec("math-ai/olympiadbench", multi_answer_policy=multi, unit_policy=unit)
-
-
-@pytest.mark.parametrize("field", ["multi_answer_policy", "unit_policy"])
-def test_olympiadbench_refuses_to_build_while_a_policy_is_undecided(monkeypatch: Any, field: str) -> None:
-    """
-    The two policies change both the answers and the row count, so an unanswered
-    one fails loudly instead of being guessed.
-    """
-    _feed(monkeypatch, [OLYMPIAD_SINGLE])
-    spec = _olympiad_spec("drop", "drop")
-    spec["source"][field] = prepare_math.POLICY_UNSET
-
-    with pytest.raises(SystemExit) as excinfo:
-        list(prepare_math._prepare_olympiadbench(spec))
-    message = str(excinfo.value)
-    assert field in message
-    assert "DECIDE-ME" in message
-
-
-def test_olympiadbench_refuses_an_unknown_policy(monkeypatch: Any) -> None:
-    _feed(monkeypatch, [OLYMPIAD_SINGLE])
-    with pytest.raises(SystemExit) as excinfo:
-        list(prepare_math._prepare_olympiadbench(_olympiad_spec("median", "drop")))
-    assert "not one of" in str(excinfo.value)
+OLYMPIAD_SPEC = _spec("math-ai/olympiadbench")
 
 
 def test_olympiadbench_maps_a_single_answer_row(monkeypatch: Any) -> None:
     _feed(monkeypatch, [OLYMPIAD_SINGLE])
-    row = list(prepare_math._prepare_olympiadbench(_olympiad_spec("drop", "drop")))[0]
+    row = list(prepare_math._prepare_olympiadbench(OLYMPIAD_SPEC))[0]
 
     assert row["input"] == "Xenia and Sergey play a game."
     assert row["answer"] == "2"
@@ -653,41 +628,27 @@ def test_olympiadbench_maps_a_single_answer_row(monkeypatch: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "policy,expected",
-    [("drop", []), ("first", ["2"]), ("join_comma", ["2, 3"])],
+    "row",
+    [OLYMPIAD_MULTI, dict(OLYMPIAD_SINGLE, final_answer=["2", "3"]), OLYMPIAD_UNIT],
 )
-def test_multi_answer_policy_decides_what_a_two_answer_row_becomes(
-    monkeypatch: Any, policy: str, expected: List[str]
-) -> None:
-    _feed(monkeypatch, [OLYMPIAD_MULTI])
-    rows = list(prepare_math._prepare_olympiadbench(_olympiad_spec(policy, "drop")))
-    assert [r["answer"] for r in rows] == expected
-
-
-@pytest.mark.parametrize(
-    "policy,expected",
-    [("drop", []), ("ignore", ["12"]), ("append", ["12 km/h"])],
-)
-def test_unit_policy_decides_what_a_row_with_a_unit_becomes(
-    monkeypatch: Any, policy: str, expected: List[str]
-) -> None:
-    _feed(monkeypatch, [OLYMPIAD_UNIT])
-    rows = list(prepare_math._prepare_olympiadbench(_olympiad_spec("drop", policy)))
-    assert [r["answer"] for r in rows] == expected
+def test_olympiadbench_drops_a_row_with_several_answers_or_a_unit(monkeypatch: Any, row: Dict[str, Any]) -> None:
+    _feed(monkeypatch, [row, OLYMPIAD_SINGLE])
+    kept = list(prepare_math._prepare_olympiadbench(OLYMPIAD_SPEC))
+    assert [r["unique_id"] for r in kept] == ["1606"]
 
 
 def test_olympiadbench_stops_on_a_row_that_carries_context(monkeypatch: Any) -> None:
     """All 674 rows of the pinned revision have an empty context; one that does not is unruled."""
     _feed(monkeypatch, [dict(OLYMPIAD_SINGLE, context="Let n be a positive integer.")])
     with pytest.raises(SystemExit) as excinfo:
-        list(prepare_math._prepare_olympiadbench(_olympiad_spec("drop", "drop")))
+        list(prepare_math._prepare_olympiadbench(OLYMPIAD_SPEC))
     assert "context" in str(excinfo.value)
 
 
 def test_olympiadbench_refuses_an_empty_answer_list(monkeypatch: Any) -> None:
     _feed(monkeypatch, [dict(OLYMPIAD_SINGLE, final_answer=[])])
     with pytest.raises(SystemExit) as excinfo:
-        list(prepare_math._prepare_olympiadbench(_olympiad_spec("drop", "drop")))
+        list(prepare_math._prepare_olympiadbench(OLYMPIAD_SPEC))
     assert "empty final_answer" in str(excinfo.value)
 
 
@@ -716,12 +677,8 @@ def test_the_five_candidates_are_registered_in_preparation_order() -> None:
     assert names == ["Minerva-Math", "OlympiadBench", "AMC23", "AIME24", "AIME25"]
 
 
-def test_the_candidates_are_prepared_by_default_under_the_new_flag_name() -> None:
-    """Four of the five are evaluation suites of the main task, so a default run
-    that skipped them would leave `configs/tasks/math.yaml` pointing at files
-    nobody wrote. The former flag name stays as an alias for one release, and
-    both spellings have to reach the same destination."""
+def test_the_candidates_are_prepared_by_default() -> None:
+    """A default run that skipped them would leave `configs/tasks/math.yaml` pointing at
+    files nobody wrote."""
     source = (REPO_ROOT / "scripts" / "10_data" / "prepare_math.py").read_text(encoding="utf-8")
-    assert '"--prepare_candidate_benchmarks", "--prepare_eval_probe_sets"' in source
-    assert 'dest="prepare_candidate_benchmarks"' in source
-    assert "type=int, default=1" in source
+    assert '"--prepare_candidate_benchmarks", type=int, default=1' in source

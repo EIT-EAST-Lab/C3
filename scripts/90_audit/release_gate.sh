@@ -8,7 +8,6 @@
 #   PYTHON        Python executable (default: python)
 #   DATA_DIR      Prepared dataset directory to verify (default: data).
 #                 The manifest check is skipped when the directory is absent.
-#   OUT_DIR       Scratch directory for gate artifacts (default: .cache/release_gate)
 #   RUN_SFT_EVAL  1 to also run one eval-only pass with a real HF base model
 #   HF_BASE       HF model id required when RUN_SFT_EVAL=1
 set -euo pipefail
@@ -18,7 +17,6 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd -P)"
 source "${REPO_ROOT}/scripts/_lib/common_env.sh"
 
 PYTHON_BIN="${PYTHON:-python}"
-OUT_DIR="${OUT_DIR:-${REPO_ROOT}/.cache/release_gate}"
 DATA_DIR="${DATA_DIR:-data}"
 RUN_SFT_EVAL="${RUN_SFT_EVAL:-0}"
 HF_BASE="${HF_BASE:-${SMOKE_HF_BASE:-}}"
@@ -52,26 +50,25 @@ if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   fi
 fi
 
-mkdir -p "${OUT_DIR}"
 cd "${REPO_ROOT}"
 c3_repro_export_common_env "${REPO_ROOT}"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONPYCACHEPREFIX="${TMP_PYCACHE}"
 
-echo "[release_gate] 1/8 dependency consistency"
+echo "[release_gate] 1/7 dependency consistency"
 "${PYTHON_BIN}" -m pip check
 
-echo "[release_gate] 2/8 pytest"
+echo "[release_gate] 2/7 pytest"
 "${PYTHON_BIN}" -m pytest -q -p no:cacheprovider tests
 
-echo "[release_gate] 3/8 fixture math smoke (CPU tier import checks included)"
+echo "[release_gate] 3/7 fixture math smoke (CPU tier import checks included)"
 bash scripts/30_smoke/smoke.sh \
   --tier cpu \
   --task tests/fixtures/tasks/mini_math.yaml \
   --limit 1 \
   --print_example 0
 
-echo "[release_gate] 4/8 fixture code smoke"
+echo "[release_gate] 4/7 fixture code smoke"
 bash scripts/30_smoke/smoke.sh \
   --tier cpu \
   --task tests/fixtures/tasks/mini_code.yaml \
@@ -79,26 +76,20 @@ bash scripts/30_smoke/smoke.sh \
   --print_example 0 \
   --skip_import_checks 1
 
-echo "[release_gate] 5/8 dummy mechanism figure"
-"${PYTHON_BIN}" -m c3.reporting.plot_paper_figures mechanism \
-  --out_dir "${OUT_DIR}/fig2_dummy" \
-  --use_dummy \
-  --fmt png
-
-echo "[release_gate] 6/8 dataset manifest verification"
+echo "[release_gate] 5/7 dataset manifest verification"
 if [[ -d "${DATA_DIR}" ]]; then
   bash scripts/10_data/prepare_all.sh --out_dir "${DATA_DIR}" --strict 1
 else
   echo "[release_gate] SKIP: ${DATA_DIR} is absent."
   echo "[release_gate]       Run 'bash scripts/10_data/prepare_all.sh --out_dir ${DATA_DIR}' first"
   echo "[release_gate]       to include the strict manifest check in this gate."
-  echo "[release_gate]       Until then this gate is 7 steps, not 8: it did not verify any dataset."
+  echo "[release_gate]       Until then this gate is 6 steps, not 7: it did not verify any dataset."
 fi
 
-echo "[release_gate] 7/8 model registry resolution (dry run)"
+echo "[release_gate] 6/7 model list (dry run)"
 bash scripts/20_models/download_models.sh --dry_run 1
 
-echo "[release_gate] 8/8 pre-release audit"
+echo "[release_gate] 7/7 pre-release audit"
 bash scripts/90_audit/pre_release.sh
 
 if [[ "${RUN_SFT_EVAL}" == "1" ]]; then
@@ -106,7 +97,7 @@ if [[ "${RUN_SFT_EVAL}" == "1" ]]; then
     echo "ERROR: RUN_SFT_EVAL=1 requires HF_BASE or SMOKE_HF_BASE." >&2
     exit 2
   }
-  echo "[release_gate] optional SFT eval (the earlier versions' greedy profile)"
+  echo "[release_gate] optional eval-only pass on ${HF_BASE}"
   bash scripts/10_data/prepare_all.sh --out_dir data --strict 1
   bash scripts/50_eval/paper_main_results.sh one \
     --id "RELEASE_GATE_SFT" \

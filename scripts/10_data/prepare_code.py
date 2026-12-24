@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare code benchmarks into canonical JSONL for C3.
-
-Default behavior in this version:
-- HumanEval/APPS are disabled unless explicitly enabled.
-- MBPP/MBPP+ are enabled.
-
-This avoids unnecessary downloads for users who only need MBPP-family data.
-"""
+"""Prepare MBPP and MBPP+ into canonical JSONL for C3."""
 
 from __future__ import annotations
 
@@ -43,25 +36,8 @@ except Exception as e:  # pragma: no cover
         "[FAIL] `datasets` is required. Install dependencies first."
     ) from e
 
-try:
-    from huggingface_hub import HfApi, hf_hub_download  # type: ignore
-except Exception as e:  # pragma: no cover
-    raise SystemExit(
-        "[FAIL] `huggingface_hub` is required. Install dependencies first."
-    ) from e
-
-try:
-    import pyarrow.parquet as pq  # type: ignore
-except Exception as e:  # pragma: no cover
-    raise SystemExit(
-        "[FAIL] `pyarrow` is required. Install dependencies first."
-    ) from e
-
 
 _HEX_RE = re.compile(r"^[0-9a-f]{40}$")
-# MBPP+ has one provenance form. `fallback_mbpp@<HF_COMMIT_SHA>` was the second, and it
-# meant "write the MBPP test problems under the MBPP+ name when EvalPlus is unavailable";
-# that is a silent substitution of one benchmark for another and it is gone.
 _EVALPLUS_REV_RE = re.compile(r"^evalplus@[0-9]+\.[0-9]+\.[0-9]+(?:[a-zA-Z0-9.+-]*)?$")
 
 
@@ -157,13 +133,10 @@ def _dump_jsonl(path: Path, rows: Iterable[Dict[str, Any]]) -> int:
 # The write door
 # -----------------------------
 
-# What the CodeEnv evaluator reads as the test payload of one row. The first three
-# are the keys c3/envs/code/executor.py:_assemble_tests reads (test_list is executed
-# one assert at a time, test is a whole script and runs only when test_list is
-# empty); APPS carries its cases in input_output instead and no other artifact does.
+# What the CodeEnv evaluator reads as the test payload of one row, the keys
+# c3/envs/code/executor.py:_assemble_tests reads: test_list is executed one assert at a
+# time, test is a whole script and runs only when test_list is empty.
 TEST_KEY_CANDIDATES: Dict[str, Tuple[str, ...]] = {
-    "HumanEval": ("test",),
-    "APPS": ("input_output",),
     "MBPP-train": ("test_list", "challenge_test_list", "test"),
     "MBPP-test": ("test_list", "challenge_test_list", "test"),
     "MBPP+": ("test_list", "challenge_test_list", "test"),
@@ -190,13 +163,11 @@ def _require_complete_rows(
     """
     Refuse to write a row with no problem statement, or with no tests to score it by.
 
-    A sha256 pin says "this file is the one we produced", never "this file is usable".
-    The MBPP+ artifact of 2026-09-07 was 378 rows in which only task_id and source
-    carried a value, because the row builder read MBPP column names from a source that
-    uses EvalPlus ones, and the pin matched that empty file byte for byte on every run.
-    The check below is the one door every artifact of this script goes through, so an
-    empty artifact fails at preparation instead of becoming an evaluation that silently
-    scores nothing.
+    A sha256 pin says "this file is the one we produced", never "this file is usable": a
+    row builder that reads the wrong column names writes empty rows, and a pin taken from
+    that file matches it on every run. Every artifact of this script goes through this
+    check, so an empty one fails at preparation instead of becoming an evaluation that
+    silently scores nothing.
     """
     for i, row in enumerate(rows):
         if not any(_is_filled(row.get(key)) for key in PROMPT_KEY_CANDIDATES):
@@ -271,18 +242,8 @@ def _verify_or_record(
 
 
 # -----------------------------
-# HF robust row loading
+# Upstream rows
 # -----------------------------
-
-
-def _is_script_not_supported_error(exc: Exception) -> bool:
-    s = f"{type(exc).__name__}: {exc}"
-    return "Dataset scripts are no longer supported" in s
-
-
-def _is_schema_cast_error(exc: Exception) -> bool:
-    s = f"{type(exc).__name__}: {exc}"
-    return ("CastError" in s) and ("column names don't match" in s)
 
 
 def _normalize_cfg(cfg: Any) -> Optional[str]:
@@ -294,179 +255,18 @@ def _normalize_cfg(cfg: Any) -> Optional[str]:
     return s
 
 
-def _known_data_file(path: str) -> bool:
-    p = path.lower()
-    if p.endswith("/readme.md") or p.endswith("readme.md"):
-        return False
-    if p.endswith("dataset_infos.json"):
-        return False
-    if p.endswith(".md") or p.endswith(".txt"):
-        return False
-    return p.endswith(".parquet") or p.endswith(".jsonl") or p.endswith(".json")
-
-
-def _split_aliases(split: str) -> List[str]:
-    s = split.lower().strip()
-    aliases = [s]
-    if s == "test":
-        aliases += ["validation", "val", "dev"]
-    elif s in {"validation", "val", "dev"}:
-        aliases += ["test"]
-    return aliases
-
-
-def _pick_repo_files_for_split(files: List[str], split: str) -> List[str]:
-    cands = sorted([f for f in files if _known_data_file(f)])
-    if not cands:
-        return []
-
-    def _hits(tag: str) -> List[str]:
-        tag = tag.lower()
-        out: List[str] = []
-        for f in cands:
-            ff = f.lower()
-            base = ff.rsplit("/", 1)[-1]
-            if (
-                base.startswith(f"{tag}-")
-                or base == f"{tag}.parquet"
-                or base == f"{tag}.jsonl"
-                or base == f"{tag}.json"
-                or f"/{tag}/" in ff
-                or f"/{tag}-" in ff
-                or f"_{tag}_" in ff
-            ):
-                out.append(f)
-        return sorted(set(out))
-
-    for a in _split_aliases(split):
-        h = _hits(a)
-        if h:
-            return h
-
-    # Safe fallback only when there is a single obvious data file.
-    if len(cands) == 1:
-        return cands
-    return []
-
-
-def _iter_rows_from_repo_files(repo_id: str, revision: str, split: str) -> Iterator[Dict[str, Any]]:
-    endpoint = None
-    # respect HF_ENDPOINT if present
-    import os
-
-    env_endpoint = os.environ.get("HF_ENDPOINT", "").strip()
-    if env_endpoint:
-        endpoint = env_endpoint
-
-    api = HfApi(endpoint=endpoint)
-    files = api.list_repo_files(repo_id=repo_id, repo_type="dataset", revision=revision)
-    picked = _pick_repo_files_for_split(files, split)
-    if not picked:
-        raise RuntimeError(
-            f"No unambiguous data files found for {repo_id}@{revision} split={split}. "
-            "Please verify source.id/source.split in manifest."
-        )
-
-    for fn in picked:
-        local = hf_hub_download(
-            repo_id=repo_id,
-            repo_type="dataset",
-            filename=fn,
-            revision=revision,
-        )
-        lf = fn.lower()
-        if lf.endswith(".parquet"):
-            table = pq.read_table(local)
-            drop_cols = [c for c in ("__index_level_0__", "index") if c in table.column_names]
-            if drop_cols:
-                table = table.drop(drop_cols)
-            for batch in table.to_batches(max_chunksize=4096):
-                for row in batch.to_pylist():
-                    if isinstance(row, dict):
-                        yield row
-            continue
-
-        # json/jsonl
-        with open(local, "r", encoding="utf-8") as f:
-            content = f.read().strip()
-        if not content:
-            continue
-        if lf.endswith(".jsonl"):
-            for line in content.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                obj = json.loads(line)
-                if isinstance(obj, dict):
-                    yield obj
-        else:
-            obj = json.loads(content)
-            if isinstance(obj, list):
-                for x in obj:
-                    if isinstance(x, dict):
-                        yield x
-            elif isinstance(obj, dict):
-                # common wrappers: {"data": [...]} / {"train": [...]} etc.
-                yielded = False
-                for k in ("data", split, split.lower(), "train", "test", "validation"):
-                    v = obj.get(k) if isinstance(obj, dict) else None
-                    if isinstance(v, list):
-                        for x in v:
-                            if isinstance(x, dict):
-                                yield x
-                        yielded = True
-                        break
-                if not yielded:
-                    yield obj
-
-
-def _load_hf_rows(src: Dict[str, Any], logical_name: str) -> Iterator[Dict[str, Any]]:
-    repo_id = src["id"]
-    split = src.get("split", "test")
-    rev = src.get("revision")
-    cfg = _normalize_cfg(src.get("config"))
-
-    try:
-        ds = load_dataset(repo_id, cfg, split=split, revision=rev)
-        for x in ds:
-            yield dict(x)
-        return
-    except Exception as e:
-        if _is_script_not_supported_error(e) or _is_schema_cast_error(e):
-            print(f"[WARN] {logical_name}: load_dataset failed ({type(e).__name__}); trying repo-file fallback.")
-        else:
-            raise
-
-    for row in _iter_rows_from_repo_files(repo_id=repo_id, revision=rev, split=split):
-        yield row
+def _load_hf_rows(src: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+    """The rows of one split at its pinned revision; a split that is not there is an error."""
+    ds = load_dataset(
+        src["id"], _normalize_cfg(src.get("config")), split=src["split"], revision=src.get("revision")
+    )
+    for x in ds:
+        yield dict(x)
 
 
 # -----------------------------
 # Canonicalization
 # -----------------------------
-
-
-def _canon_humaneval_row(x: Dict[str, Any], source: str) -> Dict[str, Any]:
-    return {
-        "task_id": x.get("task_id"),
-        "prompt": x.get("prompt"),
-        "canonical_solution": x.get("canonical_solution"),
-        "test": x.get("test"),
-        "entry_point": x.get("entry_point"),
-        "source": source,
-    }
-
-
-def _canon_apps_row(x: Dict[str, Any], source: str) -> Dict[str, Any]:
-    return {
-        "problem_id": x.get("problem_id"),
-        "question": x.get("question"),
-        "starter_code": x.get("starter_code"),
-        "input_output": x.get("input_output"),
-        "solutions": x.get("solutions"),
-        "difficulty": x.get("difficulty"),
-        "source": source,
-    }
 
 
 def _canon_mbpp_row(x: Dict[str, Any], source: str) -> Dict[str, Any]:
@@ -527,11 +327,8 @@ def mbpp_plus_task_id(raw: Any) -> int:
     """
     The integer task id of one EvalPlus MBPP+ task.
 
-    EvalPlus 0.3.1 keys its tasks `Mbpp/100`, so `int()` on that key raises, and both
-    call sites used to swallow it: one kept the string, the other substituted 0, which
-    gave every row of the file the same sampling seed. An id this function cannot read
-    is a failure and never a default, because a silent 0 is a wrong number wearing the
-    shape of a right one.
+    EvalPlus 0.3.1 keys its tasks `Mbpp/100`. An id this function cannot read is a
+    failure and never a default.
     """
     text = str(raw).strip().lower()
     match = _MBPP_PLUS_TASK_ID_RE.match(text)
@@ -1047,13 +844,8 @@ def main() -> None:
     ap.add_argument("--strict", type=int, default=0, choices=[0, 1])
     ap.add_argument("--update_manifest_sha256", type=int, default=0, choices=[0, 1])
 
-    ap.add_argument("--prepare_humaneval", type=int, default=0, choices=[0, 1])
-    ap.add_argument("--prepare_apps", type=int, default=0, choices=[0, 1])
     ap.add_argument("--prepare_mbpp", type=int, default=1, choices=[0, 1])
     ap.add_argument("--prepare_mbpp_plus", type=int, default=1, choices=[0, 1])
-
-    # --mbpp_plus_seed and --mbpp_plus_max_tests are gone with the row builder they
-    # belonged to: they sampled a subset of an MBPP+ test list that was never read.
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -1075,17 +867,6 @@ def main() -> None:
     strict = bool(args.strict)
     allow_repin_on_mismatch = bool(args.update_manifest_sha256) and not strict
 
-    def _selected(name: str) -> bool:
-        if name == "HumanEval":
-            return bool(args.prepare_humaneval)
-        if name == "APPS":
-            return bool(args.prepare_apps)
-        if name in {"MBPP-train", "MBPP-test"}:
-            return bool(args.prepare_mbpp)
-        if name == "MBPP+":
-            return bool(args.prepare_mbpp_plus)
-        return False
-
     def _handle_existing(name: str, spec: Dict[str, Any], out_path: Path) -> bool:
         if out_path.exists() and not overwrite:
             if out_path.stat().st_size == 0:
@@ -1094,8 +875,7 @@ def main() -> None:
             sha = _sha256(out_path)
             if strict:
                 # A file that is skipped is still a file the evaluation will read, so it
-                # faces the same gate a written one does. The empty MBPP+ artifact was
-                # skipped and verified on every rerun after the first.
+                # faces the same gate a written one does.
                 _check_rows_complete_on_disk(name, out_path)
             _verify_or_record(
                 name,
@@ -1145,46 +925,6 @@ def main() -> None:
             raise SystemExit(f"[FAIL] Manifest missing output entry: {name}")
         return spec
 
-    # ---------------- HumanEval ----------------
-    if _selected("HumanEval"):
-        spec = _require("HumanEval")
-        _check_pinned("HumanEval", spec)
-        src = spec.get("source", {})
-        out_path = _resolve_output_path(spec["output_path"], out_base)
-        if not _handle_existing("HumanEval", spec, out_path):
-            src_str = f"{src['id']}:{src.get('split', 'test')}@{src.get('revision')}"
-            rows = (_canon_humaneval_row(x, src_str) for x in _load_hf_rows(src, "HumanEval"))
-            n = _write_checked("HumanEval", out_path, rows)
-            sha = _sha256(out_path)
-            _verify_or_record(
-                "HumanEval", spec.get("sha256"), sha,
-                missing_sha=missing_sha, computed_by_name=computed_by_name, out_path=out_path,
-                allow_repin_on_mismatch=allow_repin_on_mismatch,
-            )
-            print(f"[OK] HumanEval -> {out_path} ({n} rows, sha256 {sha})")
-    else:
-        print("[SKIP] HumanEval disabled (--prepare_humaneval 0).")
-
-    # ---------------- APPS ----------------
-    if _selected("APPS"):
-        spec = _require("APPS")
-        _check_pinned("APPS", spec)
-        src = spec.get("source", {})
-        out_path = _resolve_output_path(spec["output_path"], out_base)
-        if not _handle_existing("APPS", spec, out_path):
-            src_str = f"{src['id']}:{src.get('split', 'test')}@{src.get('revision')}"
-            rows = (_canon_apps_row(x, src_str) for x in _load_hf_rows(src, "APPS"))
-            n = _write_checked("APPS", out_path, rows)
-            sha = _sha256(out_path)
-            _verify_or_record(
-                "APPS", spec.get("sha256"), sha,
-                missing_sha=missing_sha, computed_by_name=computed_by_name, out_path=out_path,
-                allow_repin_on_mismatch=allow_repin_on_mismatch,
-            )
-            print(f"[OK] APPS -> {out_path} ({n} rows, sha256 {sha})")
-    else:
-        print("[SKIP] APPS disabled (--prepare_apps 0).")
-
     # ---------------- MBPP ----------------
     # The order below is the contamination rule rather than a convenience: both
     # evaluation artifacts are prepared first, and the training artifact is written
@@ -1221,7 +961,7 @@ def main() -> None:
             if _handle_existing("MBPP-test", spec, out_path):
                 eval_problem_keys |= _problem_keys_from_file(out_path)
             else:
-                rows = [_canon_mbpp_row(x, src_str) for x in _load_hf_rows(spec.get("source", {}), "MBPP-test")]
+                rows = [_canon_mbpp_row(x, src_str) for x in _load_hf_rows(spec.get("source", {}))]
                 eval_problem_keys |= {k for k in (_problem_key(r) for r in rows) if k}
                 _record_written("MBPP-test", spec, out_path, _write_checked("MBPP-test", out_path, rows))
     else:
@@ -1245,9 +985,7 @@ def main() -> None:
                     "  EvalPlus downloads MBPP+ from a GitHub release. If your network cannot\n"
                     "  reach github.com, set GITHUB_MIRROR_PREFIX (see docs/31_network_mirrors.md)\n"
                     "  and rerun through scripts/10_data/prepare_all.sh, which seeds the EvalPlus\n"
-                    "  cache through the mirror. Preparing the MBPP test problems under the MBPP+\n"
-                    "  name was the former fallback; it is gone, because a benchmark that holds\n"
-                    "  something else is worse than a benchmark that is missing."
+                    "  cache through the mirror."
                 )
             version = _get_evalplus_version()
             if not version:
@@ -1281,7 +1019,7 @@ def main() -> None:
                         "[FAIL] MBPP-train: the evaluation problems are not available for "
                         "subtraction. Prepare MBPP-test and MBPP+ first."
                     )
-                rows = (_canon_mbpp_row(x, src_str) for x in _load_hf_rows(spec.get("source", {}), "MBPP-train"))
+                rows = (_canon_mbpp_row(x, src_str) for x in _load_hf_rows(spec.get("source", {})))
                 kept = _subtract_eval_problems("MBPP-train", rows, eval_problem_keys)
                 _record_written("MBPP-train", spec, out_path, _write_checked("MBPP-train", out_path, kept))
 

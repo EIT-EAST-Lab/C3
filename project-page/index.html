@@ -4,18 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</title>
-  <meta name="description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, exact up to Monte Carlo error.">
+  <meta name="description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta name="theme-color" content="#b24a2f">
   <link rel="canonical" href="https://eit-east-lab.github.io/C3/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://eit-east-lab.github.io/C3/">
   <meta property="og:title" content="C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
-  <meta property="og:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, exact up to Monte Carlo error.">
+  <meta property="og:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta property="og:image" content="https://eit-east-lab.github.io/C3/assets/figs/c3-social.png">
   <meta property="og:image:alt" content="The C3 logo and the paper title, The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="C3 | The Trace Is the State: Exact Credit Assignment for LLM Agent Teams">
-  <meta name="twitter:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, exact up to Monte Carlo error.">
+  <meta name="twitter:description" content="When everything an LLM agent team reads is written into the trace, the trace is the state: C3 executes the counterfactual for each message instead of predicting it, so its credit is unbiased, with Monte Carlo noise as its only error.">
   <meta name="twitter:image" content="https://eit-east-lab.github.io/C3/assets/figs/c3-social.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -55,7 +55,7 @@
             <sup>*</sup>Correspondence: yan-jun.chen@connect.polyu.hk &nbsp; <sup>&dagger;</sup>Corresponding author: zhw@eitech.edu.cn
           </p>
           <p class="hero-summary">
-            <strong>When the trace is the state, credit need not be predicted; it can be exact.</strong>
+            <strong>When the trace is the state, credit need not be predicted; its counterfactual can be executed.</strong>
           </p>
 
           <div class="hero-actions">
@@ -70,7 +70,7 @@
           <div class="status-strip" id="paper-status">
             <div class="status-card">
               <span class="status-label">Status</span>
-              <strong>Preprint on arXiv as 2603.06859, under review</strong>
+              <strong>Accepted at ICLR 2027; on arXiv as 2603.06859</strong>
               <p>
                 Read the official abstract <a class="inline-link" href="https://arxiv.org/abs/2603.06859">on arXiv</a>
                 or download the paper <a class="inline-link" href="https://arxiv.org/pdf/2603.06859">here</a>.
@@ -192,10 +192,10 @@ Qwen3-4B: greedy accuracy (%) under a 512-token generation limit, mean ± std ov
         <div class="repro-grid">
           <article class="repro-card">
             <h3>Quickstart (CPU)</h3>
-            <pre><code>python -m pip install -r requirements/cpu.lock.txt
+            <pre><code>git clone https://github.com/EIT-EAST-Lab/C3.git && cd C3
+python -m pip install -r requirements/cpu.lock.txt
 python -m pip install -e . --no-deps
-bash scripts/10_data/prepare_all.sh --out_dir data
-bash scripts/30_smoke/smoke.sh --task math --limit 1 --print_example 0</code></pre>
+bash scripts/30_smoke/smoke.sh --task tests/fixtures/tasks/mini_math.yaml --limit 1 --print_example 0</code></pre>
           </article>
           <article class="repro-card">
             <h3>Training (GPU)</h3>

@@ -2,10 +2,8 @@
 """
 Split-half reliability of within-group credit, per group and per cell.
 
-This is the rebuild-experiment (E1) reimplementation of the estimator the
-reference split-half script defines; the definitions below are the same
-arithmetic, written against the bucket schema of `c3.analysis.buckets` and
-packaged as library calls instead of a report script.
+The estimator behind Table 1 and Figures 2 and 3, written against the bucket
+schema of `c3.analysis.buckets` and packaged as library calls.
 
 Per group (one bucket = one decision point):
   c_min      = smallest number of replays over the group's alternatives
@@ -14,21 +12,20 @@ Per group (one bucket = one decision point):
   adv(q)[j]  = q[j] - (sum(q) - q[j]) / (n - 1)          (leave one out)
   rho        = spearman(adv(q_A), adv(q_B))
 
-Exclusion rule (the analysis plan, restated in the results layout section 4):
+Exclusion rule:
 fewer than `min_cands` alternatives, fewer than two replays, or a half whose
 advantages are constant. An excluded group returns None and never enters a mean.
 
 Two pieces of that are public rather than private, because a second statistic is
 read off the same split: `noise_law.cell_noise_ratio_halves` measures the noise
-of the advantage estimate from the very same even and odd halves (revision 19 of
-the preregistration, 2026-09-15). `even_odd_halves` hands over the two halves
+of the advantage estimate from the very same even and odd halves.
+`even_odd_halves` hands over the two halves
 themselves and `advantages_are_flat` is the flat-half clause of the rule. One
 split and one flat-half test, two statistics; the alternative was a second copy
 of both in the other module. The two statistics do not use the test the same
 way: the correlation cannot exist on a flat half and drops the group, while the
-noise reading keeps it and only counts it (revision 19(h) of the
-preregistration, 2026-09-15, recorded in `noise_law.group_noise_halves`).
-Nothing on this side changed with that decision.
+noise reading keeps it and only counts it, for the reason written out in
+`noise_law.group_noise_halves`.
 
 Note (mechanical): adv() is an increasing affine map of q inside a group
 (adv = q * n / (n - 1) - sum(q) / (n - 1)), so it never reorders the
@@ -53,7 +50,6 @@ Bucket = Mapping[str, Any]
 __all__ = [
     "DEFAULT_MIN_CANDS",
     "CellResult",
-    "DeltaResult",
     "load_buckets",
     "candidate_returns",
     "loo_adv",
@@ -63,14 +59,14 @@ __all__ = [
     "advantages_are_flat",
     "even_odd_halves",
     "bucket_splithalf",
+    "bucket_pearson",
     "bucket_splithalf_random",
     "cell_reliability",
-    "paired_cell_delta",
     "cell_range",
     "range_bootstrap",
 ]
 
-# The exclusion rule of the analysis plan: a group needs at least three alternatives.
+# The exclusion rule: a group needs at least three alternatives.
 DEFAULT_MIN_CANDS = 3
 
 # Bootstrap percentiles for a 95% interval.
@@ -117,8 +113,8 @@ def candidate_returns(bucket: Bucket) -> List[List[float]]:
 def n_candidates(bucket: Bucket) -> int:
     """How many alternatives the group carries.
 
-    All of them are resampled from the frozen policy: the real action does not
-    take a slot (results layout revision 2, `include_real_as_j0 = false`). A group can
+    All of them are resampled from the policy being measured: the real action does
+    not take a slot (`include_real_as_j0 = false`). A group can
     still come back with fewer than the requested number, since the runner drops
     duplicate samples.
     """
@@ -298,6 +294,22 @@ def bucket_splithalf(
     return _spearman_of_halves(q_a, q_b)
 
 
+def bucket_pearson(bucket: Bucket, *, min_cands: int = DEFAULT_MIN_CANDS) -> Optional[float]:
+    """Pearson correlation of the even and odd half advantages of one group.
+
+    The groups, the halves and the exclusion rule are those of `bucket_splithalf`;
+    only the correlation differs. None when the group is excluded.
+    """
+    vals = _group_matrix(bucket, min_cands)
+    if vals is None:
+        return None
+    q_a, q_b = _even_odd_means(vals)
+    adv_a, adv_b = loo_adv(q_a), loo_adv(q_b)
+    if advantages_are_flat(adv_a) or advantages_are_flat(adv_b):
+        return None
+    return float(np.corrcoef(adv_a, adv_b)[0, 1])
+
+
 def bucket_splithalf_random(
     bucket: Bucket,
     rng: np.random.Generator,
@@ -345,8 +357,7 @@ class CellResult:
     n2_direction_agreement is the share of +1 among those same rho values, and
     it is defined only when every group entering the mean carries exactly two
     alternatives, since that is the case in which rho can only be +1 or -1. It
-    is the value the manifest's branching-2 rows print (the maintainers'
-    decision of 2026-09-15), and
+    is the value the manifest's branching-2 rows print, and
     rel_evenodd of the same pool is 2 x agreement - 1.
     """
 
@@ -376,8 +387,7 @@ def cell_reliability(
     """Reliability, within-group variance and their bootstrap intervals for one cell.
 
     The bootstrap resamples groups (the unit of the measurement experiments) and
-    reports the 2.5 and 97.5 percentiles of the resampled mean, which is the
-    interval the results layout asks for.
+    reports the 2.5 and 97.5 percentiles of the resampled mean.
     """
     rng_split = np.random.default_rng([seed, 1])
     rng_boot_rho = np.random.default_rng([seed, 2])
@@ -429,83 +439,6 @@ def cell_reliability(
     if variances:
         res.wgv = float(np.mean(variances))
         res.wgv_ci_lo, res.wgv_ci_hi = boot_ci(variances, rng_boot_var, n_boot)
-    return res
-
-
-# -------------------------
-# paired difference between two cells
-# -------------------------
-
-
-@dataclass
-class DeltaResult:
-    """rel(hi) - rel(lo) over the questions both cells measured."""
-
-    delta: Optional[float] = None
-    ci_lo: Optional[float] = None
-    ci_hi: Optional[float] = None
-    n_pairs: int = 0
-
-
-def _rhos_by_question(
-    buckets: Sequence[Bucket], min_cands: int
-) -> Dict[str, List[float]]:
-    """Per-question lists of the groups' split-half values (excluded groups dropped)."""
-    out: Dict[str, List[float]] = {}
-    for b in buckets:
-        rho = bucket_splithalf(b, min_cands=min_cands)
-        if rho is None:
-            continue
-        qid = b.get("question_id")
-        if qid is None:
-            raise ValueError(
-                "a usable group has no question_id; the paired difference needs it "
-                "(bucket_id=%r)" % (b.get("bucket_id"),)
-            )
-        out.setdefault(str(qid), []).append(rho)
-    return out
-
-
-def paired_cell_delta(
-    buckets_hi: Sequence[Bucket],
-    buckets_lo: Sequence[Bucket],
-    *,
-    n_boot: int = 2000,
-    seed: int = 0,
-    min_cands: int = DEFAULT_MIN_CANDS,
-) -> DeltaResult:
-    """Difference of two cells' reliabilities, paired by question.
-
-    Only questions that keep at least one usable group on both sides take part.
-    Each side's reliability is its mean over groups inside that question set (the
-    same per-group mean the single-cell number uses); the interval resamples
-    questions with replacement, so a question's groups move together.
-    """
-    hi = _rhos_by_question(buckets_hi, min_cands)
-    lo = _rhos_by_question(buckets_lo, min_cands)
-    qids = sorted(set(hi) & set(lo))
-    res = DeltaResult(n_pairs=len(qids))
-    if not qids:
-        return res
-
-    hi_lists = [np.asarray(hi[q], dtype=float) for q in qids]
-    lo_lists = [np.asarray(lo[q], dtype=float) for q in qids]
-    hi_sum = np.array([a.sum() for a in hi_lists])
-    hi_cnt = np.array([a.size for a in hi_lists], dtype=float)
-    lo_sum = np.array([a.sum() for a in lo_lists])
-    lo_cnt = np.array([a.size for a in lo_lists], dtype=float)
-
-    res.delta = float(hi_sum.sum() / hi_cnt.sum() - lo_sum.sum() / lo_cnt.sum())
-
-    if n_boot > 0 and len(qids) > 1:
-        rng = np.random.default_rng([seed, 5])
-        idx = rng.integers(0, len(qids), size=(n_boot, len(qids)))
-        d = (hi_sum[idx].sum(axis=1) / hi_cnt[idx].sum(axis=1)
-             - lo_sum[idx].sum(axis=1) / lo_cnt[idx].sum(axis=1))
-        res.ci_lo = float(np.percentile(d, CI_LO_PCT))
-        res.ci_hi = float(np.percentile(d, CI_HI_PCT))
-    elif len(qids) == 1:
-        res.ci_lo = res.ci_hi = res.delta
     return res
 
 

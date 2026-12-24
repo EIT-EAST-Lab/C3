@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import yaml
 
-# The pool builder below and the E1 screening pass have to agree on what the id
+# The pool builder below and scripts/70_rebuild/question_pool.py have to agree on what the id
 # of a prepared row is, so both call the same function instead of each carrying
 # its own rule. Importing it needs the repository root on sys.path, the same
 # bootstrap scripts/70_rebuild/e1_cells.py uses.
@@ -208,13 +208,9 @@ def _require_complete_rows(name: str, rows: Iterable[Dict[str, Any]]) -> Iterabl
     """
     Refuse to write a row without a problem text or without an answer.
 
-    The CMATH artifacts of 2026-09-15 were written with every answer empty (the upstream column
-    is `golden`, a name the row builder did not know) and still passed the row-count and sha
-    checks. An empty label is a wrong number waiting to happen, so it fails at the one door
-    every artifact goes through, not in a warning. The MBPP+ artifact of 2026-09-07 was the
-    same mistake on the other side, a whole file of rows with no problem statement, which is
-    why the statement is checked against the same key table the trainer reads and not against
-    the single name this builder happens to write.
+    A row builder that does not know an upstream column name writes the field empty, and the
+    row-count and sha256 checks pass such a file. Every artifact goes through this check, and
+    the statement is looked up with the key table the trainer reads.
     """
     for i, r in enumerate(rows):
         if not _has_problem_statement(r):
@@ -591,11 +587,10 @@ def _canon_math_row(
 # Question-level set operations
 # -----------------------------
 
-# Prepared rows carry the problem statement under `input`; the raw upstream
-# rows use the names below. Same order as _PROMPT_KEY_CANDIDATES in
-# c3/task/datasets.py, so "the question" means the same string here,
-# in the overlap gate and in what the trainer feeds the model.
-QUESTION_KEY_CANDIDATES: Tuple[str, ...] = ("input", "question", "problem", "prompt", "text")
+# Prepared rows carry the problem statement under `input`; the raw upstream rows use the
+# other names of the trainer's own table, so "the question" means the same string here, in
+# the overlap gate and in what the trainer feeds the model.
+QUESTION_KEY_CANDIDATES: Tuple[str, ...] = PROMPT_KEY_CANDIDATES
 
 
 def normalize_question(text: Any) -> str:
@@ -864,14 +859,14 @@ def _prepare_gsm8k(spec: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
 # The informative-question pool (MATHPOOL)
 # -----------------------------
 
-# The E1 screening pass selects the questions whose alternatives differ enough to
-# carry a measurable credit signal. The repository does not redistribute dataset
-# rows, so what it ships is the id list of that selection; this builder turns the
-# list back into a file by taking those rows out of the prepared MATH-test
-# artifact. Until the screening pass has run the list is empty, and then the
-# builder writes nothing instead of writing an empty artifact.
+# The measurements of Section 3 run on 500 questions of MATH-test on which a small
+# probe returns rewards that are not all equal (docs/30_data_sources.md states the
+# rule). The repository does not redistribute dataset rows, so what it ships is the
+# id list of that selection; this builder turns the list back into a file by taking
+# those rows out of the prepared MATH-test artifact. With an empty list the builder
+# writes nothing instead of writing an empty artifact.
 
-POOL_SKIP_MESSAGE = "[SKIP] MATHPOOL: pool_informative_ids.json is empty; run the E1 screening pass first"
+POOL_SKIP_MESSAGE = "[SKIP] MATHPOOL: pool_informative_ids.json is empty"
 
 
 def _pool_ids_path(spec: Dict[str, Any]) -> Path:
@@ -889,8 +884,7 @@ def load_pool_ids(path: Path) -> List[str]:
 
     An id that repeats, an empty id, or a `screen.taken` count that disagrees
     with the length of the list is a failure here rather than a surprise in the
-    prepared file. An empty list is not a failure; it is the state the repository
-    ships in, and the caller turns it into a skip.
+    prepared file. An empty list is not a failure; the caller turns it into a skip.
     """
     if not path.exists():
         raise SystemExit(f"[FAIL] MATH-pool: id list not found: {path}")
@@ -991,37 +985,10 @@ def _prepare_math_pool(
 # Candidate evaluation benchmarks
 # -----------------------------
 
-# These five artifacts are evaluation only; nothing trains on them. The main
-# task evaluates on four of them (Minerva-Math, AMC23, AIME24, AIME25) since the
-# evaluation protocol of 2026-09-15, so they are prepared by default; the fifth,
-# OlympiadBench, is prepared with them and is read by the start-accuracy probe
-# only. --prepare_candidate_benchmarks turns the group off.
-
-# A manifest policy field still waiting for a decision. The builder refuses to
-# run while it holds this value, which is the same rule as the PIN-ME revision
-# placeholder: an unanswered question fails loudly instead of picking a default.
-POLICY_UNSET = "DECIDE-ME"
-
-# What the prepared answer of an OlympiadBench row with several answers is.
-OLYMPIAD_MULTI_ANSWER_POLICIES = ("drop", "first", "join_comma")
-
-# What the prepared answer of an OlympiadBench row that carries a unit is.
-OLYMPIAD_UNIT_POLICIES = ("drop", "ignore", "append")
-
-
-def _read_policy(src: Dict[str, Any], key: str, allowed: Tuple[str, ...], *, name: str) -> str:
-    """One manifest policy field, or a hard failure naming the choices."""
-    raw = src.get(key, None)
-    value = "" if raw is None else str(raw).strip()
-    if not value or value == POLICY_UNSET:
-        raise SystemExit(
-            f"[FAIL] {name}: source.{key} is {raw!r}. Set it to one of {list(allowed)} in "
-            "configs/data_manifest.yaml. This builder never picks a default, because the "
-            "choice changes both the answers and the row count of the prepared file."
-        )
-    if value not in allowed:
-        raise SystemExit(f"[FAIL] {name}: source.{key}={value!r} is not one of {list(allowed)}.")
-    return value
+# These five artifacts are evaluation only; nothing trains on them. The long-generation
+# run (Table 7) is evaluated on four of them (Minerva-Math, AMC23, AIME24, AIME25); the
+# fifth, OlympiadBench, is read by the start-accuracy probe only.
+# --prepare_candidate_benchmarks turns the group off.
 
 
 def _answer_list(raw: Any) -> List[str]:
@@ -1083,15 +1050,13 @@ def _prepare_olympiadbench(spec: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
     """
     OlympiadBench, open-ended text-only English maths.
 
-    Upstream keeps the answer in `final_answer`, a list of strings, and keeps any
-    unit out of it in a separate `unit` column. The reward path compares one
-    string, so a row with several answers and a row that carries a unit each need
-    a rule, and both rules are read from the manifest rather than assumed.
+    The scorer compares one answer string, so a row with several answers and a row with a
+    unit are dropped. Upstream marks the first kind in `is_multiple_answer`; its
+    `final_answer` is a list, and at the pinned revision every list holds one string, with
+    the several answers written inside it (`1,3,5`). The unit has a column of its own.
     """
     src = spec["source"]
     src_str = _source_string(src)
-    multi_policy = _read_policy(src, "multi_answer_policy", OLYMPIAD_MULTI_ANSWER_POLICIES, name="OlympiadBench")
-    unit_policy = _read_policy(src, "unit_policy", OLYMPIAD_UNIT_POLICIES, name="OlympiadBench")
 
     kept = 0
     dropped_multi = 0
@@ -1103,31 +1068,22 @@ def _prepare_olympiadbench(spec: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
         context = str(x.get("context") or "").strip()
         if context:
             raise SystemExit(
-                f"[FAIL] OlympiadBench: row id={row_id!r} carries a non-empty `context`, which the "
-                "674 rows of the pinned revision never do. The question alone may then be "
-                "incomplete, so the maintainers have to decide how context is joined to it before this "
-                "file can be prepared."
+                f"[FAIL] OlympiadBench: row id={row_id!r} carries a non-empty `context`, which no "
+                "row of the pinned revision does. The question alone may then be incomplete, and "
+                "this builder does not join the two."
             )
 
         answers = _answer_list(x.get("final_answer"))
         if not answers:
             raise SystemExit(f"[FAIL] OlympiadBench: row id={row_id!r} has an empty final_answer.")
 
-        if len(answers) > 1:
-            if multi_policy == "drop":
-                dropped_multi += 1
-                continue
-            answer = answers[0] if multi_policy == "first" else ", ".join(answers)
-        else:
-            answer = answers[0]
-
-        unit = str(x.get("unit") or "").strip()
-        if unit:
-            if unit_policy == "drop":
-                dropped_unit += 1
-                continue
-            if unit_policy == "append":
-                answer = f"{answer} {unit}"
+        if x.get("is_multiple_answer") or len(answers) > 1:
+            dropped_multi += 1
+            continue
+        if str(x.get("unit") or "").strip():
+            dropped_unit += 1
+            continue
+        answer = answers[0]
 
         problem = _first_non_empty(x.get("question"), x.get("problem"), x.get("input"), x.get("prompt"))
         _require_scorable(name="OlympiadBench", problem=problem, answer=answer, row_id=row_id)
@@ -1144,9 +1100,8 @@ def _prepare_olympiadbench(spec: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
         )
 
     print(
-        f"[INFO] OlympiadBench: kept {kept} rows "
-        f"(multi_answer_policy={multi_policy} dropped {dropped_multi}, "
-        f"unit_policy={unit_policy} dropped {dropped_unit})"
+        f"[INFO] OlympiadBench: kept {kept} rows, dropped {dropped_multi} with several answers "
+        f"and {dropped_unit} with a unit"
     )
 
 
@@ -1245,13 +1200,8 @@ def main() -> None:
     ap.add_argument("--prepare_math500", type=int, default=1)
     ap.add_argument("--prepare_cmath", type=int, default=1)
     ap.add_argument("--prepare_gsm8k", type=int, default=1)
-    # The candidate benchmarks. On by default since the evaluation protocol of
-    # 2026-09-15 made four of them evaluation suites of the main task.
-    # --prepare_eval_probe_sets is the former name of this flag, kept as an alias
-    # for one release; both spellings write the same destination.
-    ap.add_argument("--prepare_candidate_benchmarks", "--prepare_eval_probe_sets",
-                    dest="prepare_candidate_benchmarks",
-                    type=int, default=1, nargs="?", const=1, choices=[0, 1])
+    # The candidate benchmarks; the long-generation run is evaluated on four of them.
+    ap.add_argument("--prepare_candidate_benchmarks", type=int, default=1, nargs="?", const=1, choices=[0, 1])
 
     args = ap.parse_args()
 

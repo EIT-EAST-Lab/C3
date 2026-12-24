@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-Sandbox-ish code execution utilities for CodeEnv (MBPP / MBPP+).
+Runs a candidate program and its tests for CodeEnv (MBPP / MBPP+).
 
-Core rules:
-- Never execute untrusted code in the main process.
-- Execute candidate code + tests in a subprocess with wall-clock timeout.
-- Apply best-effort resource limits and restricted builtins/imports.
-- Prevent "log bombs" via stdout/stderr redirection.
+- The program runs in a child process, never in the caller's, with a wall-clock timeout.
+- The child gets CPU-time and memory limits, a whitelist of builtins and imports, and no
+  stdout or stderr.
+
+This is not a security boundary. A program can reach the interpreter's internals and,
+through them, whatever the user running it can reach. Run it in a container, as a user
+without credentials, when the programs come from a model.
 
 Env knobs:
 - C3_CODE_MP_CTX: spawn | fork | forkserver
@@ -42,11 +44,16 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 # Regex helpers (fenced code extraction / setup import splitting)
 # ---------------------------------------------------------------------
 
-_RE_FENCE_PY = re.compile(r"```python\s*(.*?)```", flags=re.DOTALL | re.IGNORECASE)
+_RE_FENCE_PY = re.compile(r"```(?:python3?|py)\b\s*(.*?)```", flags=re.DOTALL | re.IGNORECASE)
 _RE_FENCE_ANY = re.compile(r"```\s*(.*?)```", flags=re.DOTALL)
 _RE_IMPORT_LINE = re.compile(r"^\s*(import\s+\w|from\s+\w)", flags=0)
 
 _VALID_MP_CTX = {"spawn", "fork", "forkserver"}
+
+# The parent waits for the child before it reads the result, so a result larger than the
+# pipe's buffer (64 KB on Linux) would leave the two waiting for each other.
+_FAILURE_MAX_CHARS = 500
+_TRACEBACK_MAX_CHARS = 4000
 
 
 # ---------------------------------------------------------------------
@@ -471,9 +478,9 @@ def _worker_run(
         res = {
             "passed": 0,
             "total": base_total,
-            "fail_examples": [f"<exec error: {e.__class__.__name__}: {e}>"],
-            "errors": [repr(e)],
-            "traceback": traceback.format_exc(),
+            "fail_examples": [f"<exec error: {_describe(e)}>"],
+            "errors": [_describe(e)],
+            "traceback": traceback.format_exc()[-_TRACEBACK_MAX_CHARS:],
         }
 
     try:
@@ -485,6 +492,15 @@ def _worker_run(
             conn.close()
         except Exception:
             pass
+
+
+def _describe(exc: Exception) -> str:
+    """The class and message of an exception, cut to a length the pipe can hold."""
+    try:
+        message = str(exc)
+    except Exception:
+        message = "<no message>"
+    return f"{exc.__class__.__name__}: {message}"[:_FAILURE_MAX_CHARS]
 
 
 def _sum_len_bounded(parts: Iterable[Any], limit: int) -> int:
@@ -575,7 +591,7 @@ def _exec_all(
                     exec(str(assert_code), env, env)
                     passed += 1
                 except Exception as e:
-                    failures.append(f"{group_name}[{i}]: {e.__class__.__name__}: {e}")
+                    failures.append(f"{group_name}[{i}]: {_describe(e)}")
 
         if (not tests) and test_script:
             total += 1
@@ -583,7 +599,7 @@ def _exec_all(
                 exec(test_script, env, env)
                 passed += 1
             except Exception as e:
-                failures.append(f"test_script: {e.__class__.__name__}: {e}")
+                failures.append(f"test_script: {_describe(e)}")
 
     return {
         "passed": passed,
@@ -597,12 +613,8 @@ def _exec_all(
 def _apply_rlimits(timeout_s: int, *, mem_mb: Optional[int], cpu_s: Optional[int]) -> None:
     """Best-effort resource limits for the worker child (Linux-only; no-op elsewhere)."""
     # setrlimit applies to the calling process, and these limits are meant for the child
-    # that runs one untrusted sample: a CPU budget and a 4 GB address space are right
-    # there and wrong anywhere else. Called from a main process they cap that process
-    # instead, which on 2026-09-19 is how a test that reached _exec_all directly gave the
-    # pytest process a 4 GB address space and ended the Linux CI run with an
-    # INTERNALERROR inside pathlib rather than with a failing test. A main process gets
-    # no limits; the worker, which multiprocessing gives a parent, gets them as before.
+    # that runs one sample. A main process gets none; the worker, which multiprocessing
+    # gives a parent, gets them.
     if mp.parent_process() is None:
         return
 

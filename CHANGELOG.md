@@ -2,8 +2,130 @@
 
 All notable changes to this repository are documented here.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
-this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Version numbers do not signal breaking changes; an entry that has any names them
+in its first paragraph.
+
+## [0.3.2] - 2026-12-24
+
+**This release removes modules, commands and options, and changes a training
+default.** C3's credit is now standardized within each question, as the paper
+describes. The evaluation and figure code of the paper's first two versions, the
+preparation of HumanEval and APPS, and the aggregations of experiments the paper
+does not report are gone; every name is under Removed. A prepared `data/` directory
+needs `bash scripts/10_data/prepare_all.sh --out_dir data --overwrite 1` once,
+because OlympiadBench keeps fewer rows.
+
+### Changed
+
+- C3's credit is standardized within each question, across roles, as Appendix B.2
+  of the ICLR 2027 version of the paper describes and as MAGRPO's advantages are:
+  `--c3_adv_norm_scope question`, the default. Earlier releases standardized it
+  within the alternatives of one decision point, which `--c3_adv_norm_scope sibling`
+  still selects. `tests/mechanism/test_credit_standardization.py` checks both
+  against values worked out by hand.
+- The `main` and `a3` recipes sample 128 problems per iteration
+  (`--vllm_generate_batch_size 128`), the rollout batch size of Table 5. Releases
+  0.3.0 and 0.3.1 left the flag out and ran at the trainer's default of 32. The
+  `long` recipe now states its 32, and all three state `--mappo_token_normalize`.
+  `--magrpo_token_normalize` is no longer passed: it is read only under
+  `--magrpo_adv_unit per_role`, and the recipes use `joint_action`.
+- `scripts/70_rebuild/final_eval.py` checks more before it calls a record `ok`: a
+  suite has as many problems as its file, every generation has a reward, and the
+  accuracy equals the one the trainer logged. The record gains
+  `n_questions_in_file`, `n_exact_match` (answers the scorer could not compare and
+  scored by exact match), `extra_args` and `summarize_only`.
+- `c3.analysis.rebuild.aggregate_5seed` lists what does not match the 5-seed
+  protocol: a method without its 5 training seeds or one of its 4 benchmarks, a
+  record of another method or workflow than its directory says, methods that do not
+  share their seeds. A row with another number of seeds prints it.
+- The results tree is `results/` by default for every driver and aggregation. A
+  summary records its sources from the last `results` directory of their path.
+- `aggregate_e1 --key_prefix E1full` is the prefix of the MATH500 sweep, which was
+  `E1app`.
+- `configs/data_manifest.yaml` names the license of every source, or says that its
+  card states none. `THIRD_PARTY_NOTICES.md` credits MARFT and the projects its
+  answer checker comes from, and the files under
+  `c3/envs/math/backends/marft/` carry their origin.
+- `requirements/cpu.lock.txt` drops matplotlib and the packages only it needed.
+  `math-verify` is in the `train` extra as well, because the math task scores with
+  it, and the core no longer asks for `regex` and `word2number`.
+- One switch decides whether a run stops Ray when it ends: `OPENRLHF_RAY_STOP_ON_EXIT`,
+  which `scripts/40_train/paper_train.sh` and `scripts/50_eval/paper_main_results.sh`
+  set to 1 unless it is already set. `ray stop --force` stops every Ray job of the same
+  user on the machine, and neither script had a way to turn it off.
+- The CPU workflow runs with read-only repository permissions.
+- The documentation is shorter and says one thing in one place.
+  `docs/32_evaluation_protocol.md` explains how an answer is scored,
+  `docs/30_data_sources.md` how the question pool was selected and what the code
+  scorer does not guard against, and `docs/41_changes_from_openrlhf.md` lists the
+  numerical differences from upstream.
+
+### Added
+
+- `scripts/70_rebuild/question_pool.py`: the selection of the 500 questions E1 and
+  E1b are measured on, from the bucket file of a probe to
+  `configs/data/pool_informative_ids.json`.
+- `scripts/70_rebuild/e4_critic.py evaluate --second-reference`: how far two
+  16-continuation references agree with each other, and the bootstrap intervals of
+  C3 and of the three critics (Section 4, Appendix B.7).
+- `e1_signal_noise` writes the largest gap between the implied and the measured
+  reliability, and the same reading with Pearson in place of Spearman
+  (Appendix B.5).
+- `--no-eval_at_start` skips the evaluation before the first update.
+- Tests for the credit standardization, the math answer scorer, the question pool,
+  the training command line and the executor's limits.
+
+### Fixed
+
+- A math answer can no longer run as Python. SymPy's parser evaluates the string it
+  is given; `c3/envs/math/backends/marft/safe_parse.py` admits numbers, names,
+  operators and a fixed list of functions, and bounds the size of a number, before
+  SymPy sees it.
+- A task that asks for the `marft` scorer in an environment without SymPy,
+  pylatexenc or math-verify stops with the install command. It used to score by
+  exact match.
+- When scoring raises on every answer of a batch, the run stops. A single answer
+  that raises still counts as 0, and is logged.
+- The code scorer reads fenced blocks marked `python3` and `py`, and a program whose
+  error message is very long is reported as failed instead of as a timeout.
+- An error while a batch enters the replay buffer stops the run. It used to be
+  retried item by item, which added part of the batch a second time.
+- The critic options of C3's `value_assisted` and `value_only` variants can be set
+  in a task file; their command-line defaults used to win over the file. An unknown
+  value of such an option stops the run.
+- The optional Q-critic clips its gradients at `--max_norm`. It read an option that
+  does not exist and clipped at 0.5.
+- OlympiadBench is prepared without the problems that have several answers or a
+  unit, which a scorer that compares one answer string cannot grade: 573 of 674
+  rows. The filter counted the entries of a list that always holds one string, so 92
+  rows with several answers stayed in.
+- A row cap of 0 or below (`limit` in a task file, `--max_samples`) is an error. It
+  used to mean no cap.
+- `scripts/30_smoke/preflight_repro.sh` sets `results/` aside like the other
+  generated directories before it audits the tree.
+
+### Removed
+
+- The evaluation and figure code of the paper's first two versions:
+  `c3/reporting/` (`main_results`, `analysis_results`, `plot_paper_figures`),
+  `c3/analysis/metrics.py`, the `credit`, `influence` and `latex` subcommands of
+  `python -m c3.analysis.analysis`, `scripts/60_analysis/`,
+  `configs/main_results_registry.yaml`, the `sweep` command and the registry
+  options of `scripts/50_eval/paper_main_results.sh`, and the registry options of
+  `scripts/20_models/download_models.sh`. The suites of the task files had changed
+  since those versions, so this code no longer reproduced them.
+- Aggregations of experiments the paper does not report:
+  `c3/analysis/rebuild/{coupling,duplicates,aggregate_e1c_temp,aggregate_e5}.py` and
+  `scripts/70_rebuild/replay_tokens.py`.
+- HumanEval and APPS: `--prepare_humaneval` and `--prepare_apps`. No task trained or
+  evaluated on them. `--prepare_eval_probe_sets`, the former name of
+  `--prepare_candidate_benchmarks`, is gone too.
+- Unused code: `c3/baselines/group_baseline.py`, `c3/credit/prompts.py`, and
+  `grader.py` and `parse_utils_qwen.py` of `c3/envs/math/backends/marft/`.
+- Training options no code read: `--actor_init_on_gpu`, `--ptx_coef`, `--perf`,
+  `--dump_rollouts_max_experiences` and `--dump_c3_batch_data_max_rows`; and the
+  `c3/credit_tag/*` metrics, which were always 0.
 
 ## [0.3.1] - 2026-10-03
 
@@ -19,6 +141,7 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   workflows and the release gate moved to `docs/`, mostly
   `docs/00_getting_started.md`; nothing was dropped.
 - The project page uses the new favicon and social card.
+
 ## [0.3.0] - 2026-10-03
 
 **The training recipes, the trainer defaults and the experiment drivers follow
@@ -86,7 +209,7 @@ continuation.
   in its `sweep` mode, `scripts/60_analysis/paper_analysis_figs.sh`,
   `c3/reporting/main_results.py` and `c3/reporting/plot_paper_figures.py` say in
   their headers that they implement the evaluation protocol of the paper's
-  earlier versions, v1 and v2. The evaluation of record of v3 is
+  earlier versions, v1 and v2. The final evaluation of v3 is
   `scripts/70_rebuild/final_eval.py`, aggregated by
   `c3.analysis.rebuild.aggregate_5seed` for the 5-seed runs and
   `c3.analysis.rebuild.aggregate_e2` for the long-generation run.
@@ -99,7 +222,7 @@ continuation.
   reproduced, and the BibTeX entry. The two figures of version 1 (the token
   Pareto plot and the learning dynamics), the 3-agent table with its MBPP
   columns and the CORY comparison are removed. The workflow sections name the
-  training recipes, the evaluation of record of each trained table, and the
+  training recipes, the final evaluation of each trained table, and the
   registry sweep and analysis figures as the protocol of the earlier versions.
 - `project-page/index.html` is rewritten for version 3: title and description,
   the eight authors and three affiliations, the abstract, three sections with
@@ -119,8 +242,8 @@ continuation.
   removed, and `.github/workflows/project-page.yml` copies the new set.
 - `docs/00_getting_started.md`, `docs/10_code_map.md`,
   `docs/20_implementation_audit.md`, `docs/32_evaluation_protocol.md` and
-  `docs/51_release_checklist.md` point at the training recipes, the evaluation
-  of record and the experiment drivers of version 3, and name the registry
+  `docs/51_release_checklist.md` point at the training recipes, the final
+  evaluation and the experiment drivers of version 3, and name the registry
   sweep and the analysis figures as the protocol of the earlier versions.
   `docs/32_evaluation_protocol.md` says which run each part of the protocol
   belongs to: avg@k at 2048 tokens for the long-generation run (Table 7), and
@@ -273,7 +396,7 @@ back by accident.
   which the paper's macro generator refuses: its escaper turns a dollar sign
   into a literal one and rejects a backslash or a brace, so the first real p
   value to reach it stopped the generator rather than the build. The three
-  tiers of the analysis plan are unchanged and are now plain text, `< 0.001`,
+  tiers are unchanged and are now plain text, `< 0.001`,
   `< 0.01` and `= 0.30`. Typography belongs to the `.tex`, which writes
   `$p$ \res{...}`, and a value in a summary carries no LaTeX control character.
 
@@ -338,8 +461,7 @@ back by accident.
 
 - `docs/10_code_map.md` lists every test file rather than 17 of the 27, and
   `tests/contract/test_release_surface.py` fails when a test file is missing from
-  it. A map that leaves ten files out is worse than no map, because a reader
-  trusts it.
+  it.
 
 - The E1 aggregation reads a noise measurement out of every sweep cell without a
   second run: the even and the odd replays of one group are two independent
@@ -356,10 +478,10 @@ back by accident.
 - `scripts/40_train/paper_train.sh` passed none of the paper's batch
   configuration and several of its optimization settings, so a run launched from
   it silently fell back to the trainer's library defaults: instance batch 128
-  where the paper's Table 3 says 256, rollout batch 512 where it says 128, micro
-  batches 4 and 8 where it says 64 and 32, one PPO epoch per batch where it says
-  five, no KL target where it says 0.1, the k1 KL estimator where it says k3,
-  and no bf16. This is the second half of issue #1 and the reporter was right.
+  where the paper's Table 3 (numbering and values of version 2) says 256, rollout
+  batch 512 where it says 128, micro batches 4 and 8 where it says 64 and 32, one
+  PPO epoch per batch where it says five, no KL target where it says 0.1, the k1
+  KL estimator where it says k3, and no bf16. This is the second half of issue #1.
   The table's recipe now lives in `c3/utils/paper_train_contract.py`, the
   launcher renders its flags from there rather than spelling them out, and
   `tests/test_release_contracts.py` checks that every flag in the recipe exists
@@ -424,7 +546,7 @@ The first release after the maintenance pass of September 2026. The entries unde
   of the E3a bias map. `--dry-run` prints the commands and the cell count, and
   needs neither a GPU nor a model.
 - `scripts/70_rebuild/eval_probe.py`, which measures the start accuracy of a
-  frozen policy on the candidate benchmarks. It drives the existing evaluation
+  base model on the candidate benchmarks. It drives the existing evaluation
   path in two decodings (greedy, and four samples at temperature 0.7) and writes
   a `probe_summary.json` with Wilson intervals per suite.
   `EVAL_PROBE_EXTRA_ARGS` is appended to the trainer flags, which is where the
@@ -470,8 +592,8 @@ The first release after the maintenance pass of September 2026. The entries unde
   runs it last, and it imports the standard library only.
 - Five candidate evaluation benchmarks in the manifest: Minerva Math,
   OlympiadBench (the English, text-only, open-ended maths subset), AMC23, AIME24
-  and AIME25. They are evaluation only; the main task evaluates on four of them
-  since the evaluation protocol of 2026-09-15; nothing trains on them.
+  and AIME25. They are evaluation only; `configs/tasks/math.yaml` evaluates on
+  four of them; nothing trains on them.
   `prepare_math.py --prepare_candidate_benchmarks` defaults to `1`, and
   `--prepare_eval_probe_sets`, the former name of that flag, stays as an alias
   for one release.
@@ -518,7 +640,7 @@ The first release after the maintenance pass of September 2026. The entries unde
   records the tree it read and the prefix it wrote at the top level
   (`results_root`, `key_prefix`).
 - The E3a bias map reports a stratum thinner than ten decision points, on stderr
-  and in the note of every key read off it. The median split the analysis plan fixes is
+  and in the note of every key read off it. The median split is
   unchanged and no key is dropped: this only makes a degenerate split visible in
   the summary instead of leaving it to be noticed in the stderr of the run.
 - `scripts/70_rebuild/replay_tokens.py` counts what one replay of the deep chain
@@ -526,7 +648,7 @@ The first release after the maintenance pass of September 2026. The entries unde
   tokenizer and the model files and so cannot come from the aggregation. Its
   `--dry-run` reports what the bucket files carry without either.
 - `scripts/70_rebuild/final_eval.py` and `configs/tasks/math_final_eval.yaml`,
-  the evaluation of record: the one evaluation per trained model the main table
+  the final evaluation: the one evaluation per trained model the reported table
   is read off. The estimator is avg@k with k fixed per suite (4 for MATH500,
   Minerva-Math and the two saturation controls; 16 for AMC23 and the two AIME
   files). One evaluation run has exactly one
@@ -595,7 +717,7 @@ The first release after the maintenance pass of September 2026. The entries unde
   suites and name them, which is what the file has declared since AIME 2025 was
   added.
 - `docs/30_data_sources.md` describes the candidate benchmarks as benchmarks the
-  start accuracy of a frozen policy is measured on before any of them is
+  start accuracy of a base model is measured on before any of them is
   adopted. The previous wording asserted that the current benchmarks have no
   headroom left, which is one of the things the probe is there to measure.
 - The manifest pins the `EleutherAI/hendrycks_math` and `weitianwen/cmath`
@@ -606,11 +728,9 @@ The first release after the maintenance pass of September 2026. The entries unde
 - The E3a answer extractor counts an answer only where the downstream output
   states one: a `#### ...` line, a `\boxed{...}`, or a `Final answer: ...` style
   anchor. The repository parser's last resort is the last non-empty line, which
-  is a sentence of the working and is all but unique to its replay, so accepting
-  it as an answer symbol manufactured influence that no answer carried: it stood
-  for about a third of the replays and about six tenths of the mean influence on
-  a real run. Such a replay now contributes `<NONE>`, which is a symbol of the
-  estimator rather than a dropped sample.
+  is a sentence of the working and not an answer. A replay without a stated
+  answer now contributes `<NONE>`, which is a symbol of the estimator rather
+  than a dropped sample.
 - `E1.c10.median_prefix_tokens` is the median number of tokens one replay
   regenerates downstream, not the length of the prefix the decision point
   conditions on. Every E1 cell is measured at the first role in topological
@@ -618,21 +738,20 @@ The first release after the maintenance pass of September 2026. The entries unde
   workflow; what the ten-agent chain costs is the downstream text each replay has
   to regenerate. The key keeps its name until the manifest renames it.
 - The evaluation suites of `configs/tasks/math.yaml` and of the five workflow
-  task files are the five suites of the main table (MATH500, Minerva-Math,
-  AMC23, AIME24, AIME25); the workflow files keep `MATHPOOL` as before. GSM8K-test
-  and CMATH-test left these files: they are saturation controls, reported once
-  after training and never tested, so paying for 2,417 problems at every
-  monitoring evaluation bought a curve nobody reads. They are evaluation suites
-  of `configs/tasks/math_final_eval.yaml` instead. Minerva-Math, AMC23, AIME24
+  task files are MATH500, Minerva-Math, AMC23, AIME24 and AIME25; the workflow
+  files keep `MATHPOOL` as before. GSM8K-test and CMATH-test left these files:
+  their 2,417 problems are evaluated once after training rather than at every
+  monitoring evaluation, as suites of
+  `configs/tasks/math_final_eval.yaml`. Minerva-Math, AMC23, AIME24
   and AIME25 are prepared by the default preparation run, which is what
   `--prepare_candidate_benchmarks` defaulting to `1` is for.
 - `scripts/40_train/paper_train.sh` generates up to 2048 tokens rather than 512,
   passes `--eval_temperature 0.7` so the evaluation samples the way the rollouts
   do, and evaluates every ten percent of the run at four samples per problem
-  (`--eval_every_ratio 0.10`, `--eval_n_samples_per_prompt 4`). At 512 tokens the
-  harder suites were measuring truncation: not one AIME problem reached an
-  answer inside the cap. The evaluation reads top-p and top-k off the rollout
-  flags, which are unchanged at 0.8 and 20.
+  (`--eval_every_ratio 0.10`, `--eval_n_samples_per_prompt 4`). At 512 tokens
+  many solutions of the harder suites are cut off before they state an answer.
+  The evaluation reads top-p and top-k off the rollout flags, which are unchanged
+  at 0.8 and 20.
 
 ### Fixed
 
@@ -657,7 +776,7 @@ The first release after the maintenance pass of September 2026. The entries unde
 - Data manifest v2: `MATH-train` is the canonical train split (the 7,500 problem
   train split, assembled from the seven subject configs of
   `EleutherAI/hendrycks_math`), `CMATH-test` is the real test split, and an
-  overlap gate was added. Both artifacts were wrong in 0.2.0 and both errors were
+  overlap gate was added. Both artifacts were wrong in 0.1.0 and both errors were
   silent. `MATH-train` was pinned to a mirror whose only split is named `train`
   but holds the MATH train and test sets together, 12,500 rows, so the training
   file contained all 500 MATH500 problems. `CMATH-test` was pinned to a revision
@@ -844,6 +963,7 @@ config values, prompts or role definitions were touched.
 - The root `requirements.txt` is removed. Use `requirements/cpu.lock.txt`,
   `requirements/gpu.lock.txt`, or `requirements/gpu-paper.lock.txt`.
 
-## [0.1.0]
+## [0.1.0] - 2026-03-07
 
-Initial public release accompanying the arXiv submission.
+Initial public release accompanying the arXiv submission. It has no tag; its commit
+is `6c3e844`.

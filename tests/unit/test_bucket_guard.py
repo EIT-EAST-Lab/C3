@@ -1,15 +1,15 @@
 # tests/unit/test_bucket_guard.py
 """The context-key collision guard of the bucket validator.
 
-Background (the maintainers' decision of 2026-09-15): on the first real E1 run the very
+Background: on the first real E1 run the very
 first bucket ever written was reported as a context-key collision.
 `ReplayRunner.build_context_hash` observes the key on the process-global guard
 with a fingerprint of the context TEXT it hashed, while
 `c3.analysis.buckets.validate_bucket` observes the same key with a fingerprint
 of its own identity string, which is a different string by construction. Sharing
-one guard therefore made every bucket look like a collision. The fix (commit
-ff183d4) gives the validator its own guard; these tests are the reproduction that
-decision asked for, plus the check that a real collision is still refused.
+one guard therefore made every bucket look like a collision. The validator has its
+own guard; these tests are the reproduction, plus the check that a real collision
+is still refused.
 
 The runner's context string is rebuilt here rather than imported, so the test
 stays inside the light analysis environment.
@@ -81,7 +81,7 @@ def fresh_guards(monkeypatch):
 
 
 def test_the_validator_ignores_what_the_replay_runner_observed(fresh_guards, monkeypatch):
-    """The 2026-09-15 reproduction: the runner has already observed this ctx_hash
+    """The reproduction: the runner has already observed this ctx_hash
     with its own fingerprint, and the bucket still validates."""
     ctx_text = runner_context_text()
     ctx_hash = hash63(ctx_text)

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """export_tag_hf.py -- one DeepSpeed checkpoint tag, written out as a Hugging Face model dir.
 
-The evaluation of record reads a policy from `<run>/final_hf`
+The final evaluation reads a policy from `<run>/final_hf`
 (scripts/70_rebuild/final_eval.py --policy), and a trainer only writes that
 directory for the LAST step it reached. When the interesting model is an EARLIER step, its
 weights exist only as the ZeRO shards of a checkpoint tag, so somebody has to
@@ -17,8 +17,8 @@ read. That is all this script does.
 `--state` is what DeepSpeed's own `zero_to_fp32.py` produced from the tag, and
 its shape differs by DeepSpeed version: older versions write ONE
 `pytorch_model.bin`, newer ones write a DIRECTORY of shards (safetensors with
-`--safe_serialization`, `.bin` without). Both are accepted, because the version
-in the container is not this script's business.
+`--safe_serialization`, `.bin` without). Both are accepted, whichever version is
+installed.
 
 The one judgement call is the key prefix. OpenRLHF's `Actor` holds the Hugging
 Face model as `self.model`, so what DeepSpeed saved is the ACTOR's state dict
@@ -48,7 +48,7 @@ import os
 import shutil
 import sys
 import time
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 #: The prefixes a saved actor state dict may carry in front of the names the
 #: Hugging Face model answers to. `model.` is OpenRLHF's `Actor.model`,
@@ -372,10 +372,10 @@ def export(base: str, state: str, out: str, *, dtype: str = "bfloat16",
     os.makedirs(out, exist_ok=True)
 
     # The state dict handed to save_pretrained, with the tied output projection
-    # taken off: safetensors refuses two names that share memory, and this
-    # script does the dropping itself rather than trusting the library version
-    # in the container to do it. `tie_word_embeddings` stays true in the written
-    # config, so from_pretrained binds the head back on load.
+    # taken off: safetensors refuses two names that share memory, and dropping
+    # one here does not depend on what the installed transformers version does.
+    # `tie_word_embeddings` stays true in the written config, so from_pretrained
+    # binds the head back on load.
     out_state = model.state_dict()
     tied_names = drop_tied_keys(out_state.keys(), tied=tied)
     dropped = sorted(set(out_state) - set(tied_names))

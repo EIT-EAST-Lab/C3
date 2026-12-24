@@ -1,4 +1,4 @@
-"""Tests for reusing the alternatives of an earlier run (WP-R17).
+"""Tests for reusing the alternatives of an earlier run.
 
 What is pinned here.
 
@@ -20,13 +20,11 @@ its own request, which is how a de-duplication loss while the source ran shows
 up: it is reused at the count it has, and the bucket records that count.
 
 Third, that the flag is off by default. With no flag the bucket meta carries
-none of the three reuse keys. The byte level guard that the default output has
-not moved lives in `test_rebuild_e3a.py` and `test_rebuild_replay_batched.py`,
-which pin a hash of `build-buckets` output on their own fixtures.
+none of the three reuse keys.
 
 Fourth, the path shape written into `meta.candidates_from`, pinned against
-`c3.analysis.rebuild.summary.source_path`, which is the statement of record for
-how a source path is written down.
+`c3.analysis.rebuild.summary.source_path`, which decides how a source path is
+written down.
 
 Everything runs on fake policies, so no model, no GPU and no torch are needed.
 
@@ -164,7 +162,7 @@ def _make_runner(
         {"id": f"{tag}-q{i}", "input": f"question {i} of {tag}", "answer": "42"} for i in range(n_questions)
     ]
     return replay_mod.ReplayRunner(
-        task_spec=f"wp-r17-{tag}",
+        task_spec=f"reuse-{tag}",
         policy=policy,
         evaluator=_Evaluator(),
         prompt_renderer=_Renderer(),
@@ -316,11 +314,7 @@ def test_reuse_redraws_the_replays_under_this_runs_seed(tmp_path: Path, batched:
 
 @pytest.mark.parametrize("batched", [False, True])
 def test_reuse_with_the_same_seed_reproduces_the_source(tmp_path: Path, batched: bool) -> None:
-    """Sanity check on the redraw: seed B only differs because the seed differs.
-
-    The batched path derives its seeds differently from the sequential one on
-    purpose, so this holds within a path, not across the two.
-    """
+    """Sanity check on the redraw: seed B only differs because the seed differs."""
     source_path = tmp_path / "seedA.jsonl"
     rows_a, _ = _build(seed=SEED_A, path=source_path, batched=batched)
 
@@ -341,13 +335,13 @@ def test_meta_records_that_the_alternatives_were_reused(tmp_path: Path, batched:
     source_path = tmp_path / "seedA.jsonl"
     _build(seed=SEED_A, path=source_path)
 
-    reuse = replay_mod.load_candidate_reuse(source_path, source_label="20_data/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl")
+    reuse = replay_mod.load_candidate_reuse(source_path, source_label="results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl")
     rows, _ = _build(seed=SEED_B, path=tmp_path / "seedB.jsonl", batched=batched, reuse=reuse)
 
     for row in rows:
         meta = row["meta"]
         assert meta["candidate_reuse"] is True
-        assert meta["candidates_from"] == "20_data/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl"
+        assert meta["candidates_from"] == "results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl"
         assert meta["n_alternatives_effective"] == len(row["candidates"]) == 3
         # The keys the runner already wrote keep their meaning.
         assert meta["candidate_total_req"] == 3
@@ -613,7 +607,7 @@ def test_a_source_row_without_alternatives_is_refused(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-_FACTORY_MODULE = "c3_wp_r17_fake_runner_factory"
+_FACTORY_MODULE = "c3_test_reuse_runner_factory"
 
 
 def _register_factory(builder: Callable[[Any], Any]) -> str:
@@ -814,21 +808,6 @@ def test_the_flag_takes_both_spellings() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "given",
-    [
-        "20_data/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl",
-        "/data/c3/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl",
-        "seedA/buckets.jsonl",
-        "C:\\work\\20_data\\results\\E1b\\seedA\\buckets.jsonl",
-    ],
-)
-def test_the_source_label_is_the_path_shape_of_the_results_layout(given: str) -> None:
-    """Pinned against the statement of record so the two copies cannot drift."""
-    assert analysis_cli._reuse_source_label(given) == contract_source_path(given)
-
-
-def test_the_source_label_cuts_at_the_last_data_segment() -> None:
-    label = analysis_cli._reuse_source_label("20_data/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl")
-    assert label == "20_data/results/E1b/a2/4b/n3_c2/seedA/buckets.jsonl"
-    assert "\\" not in analysis_cli._reuse_source_label("seedA\\buckets.jsonl")
+def test_the_cli_labels_the_source_with_the_shared_path_rule() -> None:
+    """One rule names a file in `candidates_from` and in a summary's `source`."""
+    assert analysis_cli.source_path is contract_source_path

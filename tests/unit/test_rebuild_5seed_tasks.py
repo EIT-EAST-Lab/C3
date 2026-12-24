@@ -141,7 +141,7 @@ def test_a_3agent_record_reaches_table8(tmp_path: Path) -> None:
     """final_eval.py's record of a 3-agent model is what aggregate_5seed reads into Table 8."""
     sizes = {"MATH500": 20, "AIME25": 10, "CMATH-test": 10, "GSM8K-test": 10}
     results = tmp_path / "records"
-    for seed, solved_math in enumerate((15, 16, 17)):
+    for seed, solved_math in enumerate((15, 16, 17, 15, 17)):
         args = _args(tmp_path, "--run_id", "a3_c3_seed%d" % seed)
         group = final_eval.plan_groups(args)[0]
         _fake_dump(group, {"MATH500": solved_math, "AIME25": 1, "CMATH-test": 9, "GSM8K-test": 9}, sizes)
@@ -158,6 +158,7 @@ def test_a_3agent_record_reaches_table8(tmp_path: Path) -> None:
     cell = doc["tables"]["a3_4b"]["rows"]["c3"]
     assert cell["math500"]["mean"] == pytest.approx(80.0)
     assert cell["math500"]["std"] == pytest.approx(5.0)
+    assert cell["math500"]["n"] == 5
     assert cell["aime25"]["mean"] == pytest.approx(10.0)
     assert cell["avg3"]["mean"] == pytest.approx((80.0 + 90.0 + 90.0) / 3)
     assert doc["keys"]["E2main.a3_4b.math500.c3.mean"]["value"] == pytest.approx(80.0)

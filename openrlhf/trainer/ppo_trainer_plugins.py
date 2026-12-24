@@ -1529,10 +1529,9 @@ class PPOTrainerPluginsMixin:
         return metrics
 
     def _c3_credit_rollout_metrics(self, experiences_all):
-        from collections import Counter, defaultdict
+        from collections import defaultdict
 
         scalars: List[float] = []
-        tags: List[str] = []
         qids: List[int] = []
         kids: List[int] = []
         K_expected = int(getattr(self.args, "n_samples_per_prompt", 1) or 1)
@@ -1590,21 +1589,10 @@ class PPOTrainerPluginsMixin:
                 continue
             B = len(cs_list)
 
-            tg = info.get("c3_credit", None)
-            if isinstance(tg, list):
-                tg_list = [str(tg[0])] * B if tg else [""] * B
-                if len(tg) == B:
-                    tg_list = [str(x) for x in tg]
-            elif isinstance(tg, str):
-                tg_list = [tg] * B
-            else:
-                tg_list = [""] * B
-
             q_list = _as_int_list(info.get("question_id", None), B, default=-1)
             k_list = _as_int_list(info.get("k_id", None), B, default=-1)
 
             scalars.extend(cs_list)
-            tags.extend(tg_list)
             qids.extend(q_list)
             kids.extend(k_list)
 
@@ -1617,13 +1605,10 @@ class PPOTrainerPluginsMixin:
         std = float(s.std(unbiased=False).item()) if n > 1 else 0.0
         abs_p90 = float(torch.quantile(s.abs(), 0.9).item()) if n > 1 else float(s.abs().view(-1)[0].item())
 
-        c = Counter(tags)
         out = {
             "c3/credit_scalar/mean": mean,
             "c3/credit_scalar/std": std,
             "c3/credit_scalar/abs_p90": abs_p90,
-            "c3/credit_tag/q_critic_frac": float(c.get("q_critic", 0)) / max(n, 1),
-            "c3/credit_tag/fallback_frac": float(c.get("fallback", 0)) / max(n, 1),
             "c3/credit_scalar/count": n,
         }
 
@@ -1642,25 +1627,13 @@ class PPOTrainerPluginsMixin:
                 incomplete_qids = {q for q, ks in qid_to_kset.items() if len(ks) < K_expected}
                 incomplete_qid_frac = float(len(incomplete_qids)) / max(len(qid_to_kset), 1)
 
-                incomplete_row = 0
-                fallback_incomplete_row = 0
-                fallback_total = 0
-                for q, t in zip(qids, tags):
-                    if int(q) in incomplete_qids:
-                        incomplete_row += 1
-                        if str(t) == "fallback":
-                            fallback_incomplete_row += 1
-                    if str(t) == "fallback":
-                        fallback_total += 1
+                incomplete_row = sum(1 for q in qids if int(q) in incomplete_qids)
 
                 out.update(
                     {
                         "c3/group/unique_k_count/mean": mean_unique_k,
                         "c3/group/incomplete_qid_frac": incomplete_qid_frac,
                         "c3/group/incomplete_row_frac": float(incomplete_row) / max(n, 1),
-                        "c3/credit_tag/fallback_incomplete_k_row_frac": float(fallback_incomplete_row) / max(n, 1),
-                        "c3/credit_tag/fallback_incomplete_k_of_fallback_frac": float(fallback_incomplete_row)
-                        / max(fallback_total, 1),
                     }
                 )
         return out

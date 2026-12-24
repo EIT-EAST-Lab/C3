@@ -1,13 +1,9 @@
-"""C3 environment reward providers (extension-only).
+"""Reward functions of the C3 environments, MathEnv and CodeEnv."""
 
-Phase 4a scope:
-  - Provide deterministic, dependency-light reward functions for C3 envs
-    (MathEnv / CodeEnv), without touching OpenRLHF core trainer stack.
-"""
-
-from .registry import SUPPORTED_ENVS, get_env_reward_fn
+from .registry import SUPPORTED_ENVS, RewardBackendUnavailable, get_env_reward_fn
 
 __all__ = [
     "SUPPORTED_ENVS",
+    "RewardBackendUnavailable",
     "get_env_reward_fn",
 ]

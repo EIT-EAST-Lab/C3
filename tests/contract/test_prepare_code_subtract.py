@@ -1,7 +1,7 @@
 """MBPP-train is written minus the problems that also occur in an evaluation file.
 
 Upstream MBPP (full config, revision 4bb6404) ships three problems in both splits; the
-overlap gate of 2026-09-15 caught them. MBPP+ is drawn from the sanitized MBPP, which
+overlap gate caught them. MBPP+ is drawn from the sanitized MBPP, which
 spans the whole id range, so 54 more of its problems occur in the training file; issue 2
 is where that came out. The subtraction keys on the same normalized problem text the gate
 compares, so the two cannot disagree.

@@ -122,12 +122,14 @@ def test_paper_train_recipes_carry_the_tables_values() -> None:
             assert paper_train_settings(recipe, method)['--bf16'].value is None
     # Table 5, the rows that differ between the 5-seed and the long-generation run.
     for recipe in ('main', 'a3'):
+        assert _value(recipe, 'C3', '--vllm_generate_batch_size') == '128'
         assert _value(recipe, 'C3', '--generate_max_len') == '512'
         assert _value(recipe, 'C3', '--train_epochs') == '5'
         assert _value(recipe, 'C3', '--micro_train_batch_size') == '64'
         assert _value(recipe, 'C3', '--micro_rollout_batch_size') == '32'
         assert _value(recipe, 'C3', '--eval_every_ratio') == '0.05'
         assert '--max_samples' not in paper_train_settings(recipe, 'C3')
+    assert _value('long', 'C3', '--vllm_generate_batch_size') == '32'
     assert _value('long', 'C3', '--generate_max_len') == '2048'
     assert _value('long', 'C3', '--train_epochs') == '2'
     assert _value('long', 'C3', '--max_samples') == '5000'
@@ -138,13 +140,17 @@ def test_paper_train_recipes_carry_the_tables_values() -> None:
     for recipe in PAPER_TRAIN_RECIPES:
         assert _value(recipe, 'C3', '--c3_credit_variant') == 'reward_only'
         assert _value(recipe, 'C3', '--c3_baseline_mode') == 'loo'
+        assert _value(recipe, 'C3', '--c3_adv_norm_scope') == 'question'
         assert _value(recipe, 'MAPPO', '--critic_pretrain') == 'jhu-clsp/mmBERT-base'
         assert _value(recipe, 'MAPPO', '--critic_learning_rate') == '5e-5'
         assert _value(recipe, 'MAPPO', '--critic_warmup_steps') == '64'
         assert _value(recipe, 'MAPPO', '--mappo_normalize_scope') == 'global'
+        assert '--mappo_token_normalize' in paper_train_settings(recipe, 'MAPPO')
         assert _value(recipe, 'MAPPO', '--mappo_state_max_len') == '2560'
         assert _value(recipe, 'MAGRPO', '--magrpo_baseline') == 'group_mean'
         assert _value(recipe, 'MAGRPO', '--magrpo_adv_unit') == 'joint_action'
+        # Only MAPPO divides its advantages by the message length.
+        assert '--magrpo_token_normalize' not in paper_train_settings(recipe, 'MAGRPO')
         assert '--critic_pretrain' not in paper_train_settings(recipe, 'C3')
         assert '--critic_pretrain' not in paper_train_settings(recipe, 'MAGRPO')
     assert _value('main', 'C3', '--c3_fanout') == '2,4'
@@ -187,7 +193,7 @@ def test_the_long_recipe_keeps_the_step_250_checkpoint_to_the_end() -> None:
         save_steps = int(settings['--save_steps'].value)
         keep = int(settings['--max_ckpt_num'].value)
         ratio = float(settings['--eval_every_ratio'].value)
-        per_pass = int(settings['--max_samples'].value) // 32  # --vllm_generate_batch_size default, drop_last
+        per_pass = int(settings['--max_samples'].value) // int(settings['--vllm_generate_batch_size'].value)
         max_steps = per_pass * int(settings['--train_epochs'].value)
         assert max_steps == 312
         eval_steps = max(1, min(max_steps, int(round(max_steps * ratio))))
@@ -341,10 +347,8 @@ def test_paper_train_script_trains_math_only() -> None:
 
 def test_the_trainer_default_credit_variant_is_reward_only() -> None:
     text = (REPO_ROOT / 'openrlhf' / 'cli' / 'train_ppo_ray_tooling.py').read_text(encoding='utf-8')
-    block = text[text.index('"--c3_credit_variant",'):]
-    block = block[:block.index(')')]
-    assert 'default="reward_only"' in block
-    assert '"value_assisted"' in block
+    block = text[text.index('_HARD_DEFAULTS: Dict'):]
+    assert '"c3_credit_variant": "reward_only"' in block[:block.index('}')]
 
 
 def test_experience_maker_no_longer_forces_mappo_to_single_sample() -> None:

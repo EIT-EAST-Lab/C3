@@ -1,14 +1,13 @@
 # c3/analysis/rebuild/pool_ids.py
 """
-The stable id of one prepared math row (E1 screening pass, MATHPOOL).
+The stable id of one prepared math row (the question pool, MATHPOOL).
 
-The informative-question pool of the E1 screening pass ships as an id list,
+The question pool of the measurements of Section 3 ships as an id list,
 `configs/data/pool_informative_ids.json`, and not as problem statements, because
 this repository does not redistribute dataset rows. An id list only works if
-both sides mean the same thing by "the id of this row", so both sides call
-`row_id`: the screening pass that writes the list, and the builder in
-`scripts/10_data/prepare_math.py` that turns the list back into
-`data/MATH/pool_informative.jsonl`.
+both sides mean the same thing by "the id of this row", so the list was written
+with `row_id` and the builder in `scripts/10_data/prepare_math.py` that turns it
+back into `data/MATH/pool_informative.jsonl` calls it too.
 
 The rule is one line. The id is the `unique_id` the prepared row carries; a row
 without one is identified by the first 16 hexadecimal characters of the SHA256

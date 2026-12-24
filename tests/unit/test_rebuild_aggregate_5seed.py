@@ -37,14 +37,16 @@ A2: Dict[str, Dict[str, list]] = {
 }
 
 
-def _record(values: Dict[str, float], *, k: int = 1, generate_max_len: int = 512, ok: bool = True) -> dict:
+def _record(values: Dict[str, float], *, method: str = "C3", task: str = "math_final_eval", k: int = 1,
+            generate_max_len: int = 512, ok: bool = True) -> dict:
     suites = {}
     for bench, pct in values.items():
         suites[SUITES[bench]] = {"accuracy": pct / 100.0, "k": k, "n_questions": 30 if bench == "aime25" else 500}
     return {
         "schema": "c3.final_eval.record/1",
         "ok": ok,
-        "method": "C3",
+        "method": method,
+        "task": "/repo/configs/tasks/%s.yaml" % task,
         "generate_max_len": generate_max_len,
         "suites": suites,
     }
@@ -57,10 +59,15 @@ def _write(root: Path, arm: str, method: str, seed: int, record: dict, eval_seed
     return path
 
 
+TASK_OF_ARM = {"a2_4b": "math_final_eval", "a3_4b": "math_final_eval_a3"}
+
+
 def _tree(root: Path, arm: str = "a2_4b", data=A2) -> None:
     for method, benches in data.items():
         for seed in range(5):
-            _write(root, arm, method, seed, _record({b: v[seed] for b, v in benches.items()}))
+            _write(root, arm, method, seed,
+                   _record({b: v[seed] for b, v in benches.items()}, method=method.upper(),
+                           task=TASK_OF_ARM[arm]))
 
 
 def _run(tmp_path: Path, *extra: str) -> dict:
@@ -171,6 +178,32 @@ def test_records_off_the_protocol_are_named(tmp_path: Path) -> None:
     doc = _run(tmp_path)
     problems = " ".join(doc["problems"])
     assert "k != 1" in problems and "generation limit 2048" in problems
+
+
+def test_a_tree_that_is_not_the_5_seed_runs_says_so(tmp_path: Path) -> None:
+    """Records of another method or workflow, a missing seed and a missing benchmark
+    are named, and the tables print how many seeds a row stands on."""
+    import shutil
+
+    root = tmp_path / "records"
+    _tree(root)
+    shutil.rmtree(root / "a2_4b" / "c3" / "train_s4")
+    _write(root, "a2_4b", "c3", 0, _record({b: v[0] for b, v in A2["c3"].items()}, method="SFT"))
+    _write(root, "a2_4b", "mappo", 0, _record({b: v[0] for b, v in A2["mappo"].items()}, method="MAPPO",
+                                              task="math_final_eval_a3"))
+    for seed in range(5):
+        _write(root, "a2_4b", "magrpo", seed,
+               _record({b: v[seed] for b, v in A2["magrpo"].items() if b != "gsm8k"}, method="MAGRPO"))
+    table = tmp_path / "tables.md"
+    problems = " | ".join(_run(tmp_path, "--table", str(table))["problems"])
+    assert "says method 'SFT', its directory says c3" in problems
+    assert "evaluated on the task math_final_eval_a3, the a2_4b arm uses math_final_eval" in problems
+    assert "a2_4b/c3: 4 training seed(s), the 5-seed runs have 5" in problems
+    assert "a2_4b/magrpo: no accuracy on gsm8k" in problems
+    assert "do not carry the same training seeds" in problems
+    text = table.read_text(encoding="utf-8")
+    assert "| C3 (n = 4) |" in text and "| MAPPO |" in text
+    assert "| MATH500 (n = 4) |" in text
 
 
 def test_a_seed_evaluated_twice_is_the_mean_of_its_evaluations(tmp_path: Path) -> None:

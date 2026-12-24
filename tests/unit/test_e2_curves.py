@@ -7,7 +7,7 @@ reads real data. What is pinned is the shape of a point (avg@k and pass@k kept
 apart, both in percent), the problem count that has to be recovered from the
 other file because the metrics file drops it, and the two absences that are
 reported rather than filled: no dump file, and no metrics file at all, which is
-the state of an archived run until the platform copies that file too.
+the state of a run whose metrics file was not copied into the results tree.
 
     python -m pytest tests/unit/test_e2_curves.py -q
 """
@@ -269,9 +269,8 @@ def test_a_metrics_file_with_no_evaluation_point_is_its_own_reason(tmp_path):
 def test_the_points_come_off_the_trainer_log_when_the_metrics_file_never_landed(tmp_path):
     """Three logged lines, one of them a step logged twice, and no metrics file.
 
-    This is the archived run: the container is gone, the archive step copied
-    train.log and not the metrics file, and the same numbers survive only as the
-    line the evaluation pass logged.
+    Here train.log was copied into the results tree and the metrics file was not,
+    so the same numbers are there only as the line the evaluation pass logged.
     """
     run = os.path.join(str(tmp_path), "train_s0")
     write_log(run, [

@@ -13,9 +13,7 @@ The manifest pins:
 
 1. **Upstream dataset revision** (`source.revision`)
    - For Hugging Face sources, this is an immutable **40-char commit SHA**.
-   - For EvalPlus-derived MBPP+, this is a provenance tag:
-     - `evalplus@<VERSION>` or
-     - `fallback_mbpp@<HF_COMMIT_SHA>`.
+   - For EvalPlus-derived MBPP+, this is the provenance tag `evalplus@<VERSION>`.
 2. **Prepared artifact hash** (`sha256`)
    - SHA256 of the final canonical JSONL file.
 3. **How the artifact is built** (`source.configs`, `source.subtract_split`, `source.notes`)
@@ -79,8 +77,8 @@ bash scripts/10_data/prepare_all.sh --out_dir data --strict 1
   below).
 
 A `sha256` pin says that a file is the one we produced. It cannot say that the file is
-usable, and the MBPP+ artifact of 2026-09-07 was 378 rows of nothing that matched its
-pin on every run. That is what the write door is for, and why it is not optional.
+usable: a row builder that reads the wrong column names writes empty rows, and a pin
+taken from that file matches it on every run. That is what the write door is for.
 
 ### 3) Maintainers: when outputs legitimately change
 
@@ -147,15 +145,17 @@ artifact is an evaluation file.
 Exit codes: `0` when no evaluation problem occurs in any training file (it prints
 the zero for every pair), `1` when one does (it prints the count and a few of the
 shared problems per pair), `2` when the check could not be run at all. Artifacts
-that were not prepared, such as HumanEval and APPS under the default flags, are
-reported as skipped; a run where nothing at all was readable exits `2` rather than
-reporting a vacuous pass. The gate uses the standard library only.
+that were not prepared are reported as skipped; a run where nothing at all was
+readable exits `2` rather than reporting a vacuous pass. The gate uses the standard
+library only.
 
-The overlap gate and the hard failure on a split the pinned revision does not
-carry (section A) both exist because the manifest shipped before 0.2.0 had a
-mirror of MATH that merged the train and test splits, and a CMATH revision with
-no test split at all; the 0.2.0 entry in [CHANGELOG.md](../CHANGELOG.md) records
-what changed and who it affected.
+The comparison is word for word once whitespace is collapsed. It finds a problem that
+two files share as it stands; a reworded copy of a problem passes.
+
+The two mistakes this gate and the hard failure of section A guard against are a
+mirror that merges the train and test splits of a benchmark, and a revision that
+does not have the split the manifest names. The 0.2.0 entry in
+[CHANGELOG.md](../CHANGELOG.md) records the pins they corrected.
 
 ---
 
@@ -173,10 +173,9 @@ The following list is the **current release target set**, and matches the manife
 - `data/CMATH/train.jsonl` (manifest name: `CMATH-train`)
 - `data/CMATH/test.jsonl`  (manifest name: `CMATH-test`)
 
-> Note: `MATH-pool` is the one entry of this list that a default run usually does
-> not write. It is a subset of `MATH-test` named by an id list, and while that
-> list is empty the builder prints a skip line and writes no file. See the
-> `MATH-pool` section below.
+> Note: `MATH-pool` is not a download. It is the 500 questions of `MATH-test` that
+> the measurements of Section 3 run on, named by an id list in this repository. See
+> the `MATH-pool` section below.
 
 ### Math, candidate benchmarks (`scripts/10_data/prepare_math.py`)
 
@@ -186,17 +185,13 @@ The following list is the **current release target set**, and matches the manife
 - `data/AIME24/test.jsonl` (manifest name: `AIME24`)
 - `data/AIME25/test.jsonl` (manifest name: `AIME25`)
 
-> Note: these five are prepared by the default run. `scripts/10_data/prepare_math.py --prepare_candidate_benchmarks` defaults to `1`, and `--prepare_eval_probe_sets` is the former name of that flag, kept as an alias for one release. They are evaluation only; the main task evaluates on four of them (Minerva-Math, AMC23, AIME24, AIME25) since the evaluation protocol of 2026-09-15; nothing trains on them.
+> Note: these five are prepared by the default run (`scripts/10_data/prepare_math.py --prepare_candidate_benchmarks`, default `1`). They are evaluation only and nothing trains on them. The long-generation run (Table 7) is evaluated on four of them: Minerva-Math, AMC23, AIME24 and AIME25.
 
 ### Code (`scripts/10_data/prepare_code.py`)
 
-- `data/HumanEval/test.jsonl` (manifest name: `HumanEval`)
-- `data/APPS/test.jsonl`      (manifest name: `APPS`)
 - `data/MBPP/train.jsonl`     (manifest name: `MBPP-train`)
 - `data/MBPP/test.jsonl`      (manifest name: `MBPP-test`)
 - `data/MBPP_PLUS/test.jsonl` (manifest name: `MBPP+`)
-
-> Note: HumanEval and APPS are prepared only when you pass `--prepare_humaneval 1` and `--prepare_apps 1` to `scripts/10_data/prepare_all.sh`. Both default to `0`, so the default run prepares MBPP and MBPP+ only.
 
 > Note: `MBPP_PLUS` (underscore) is intentional and is the only canonical directory name in this release.
 
@@ -229,11 +224,10 @@ For the authoritative values (including exact commits and SHA256), always consul
 This is the canonical MATH training split: upstream stores one config per subject,
 so the train split of the benchmark is the union of the seven subject train splits.
 
-The last two reductions are the ones added in 0.2.4, and they key on the normalized
-problem statement, which is the key `check_overlap.py` compares, so the preparation
-and the gate cannot disagree about what a shared problem is. They are the rule
-`CMATH-train` and `MBPP-train` already follow. What they drop here is small and
-specific:
+The last two reductions key on the normalized problem statement, which is the key
+`check_overlap.py` compares, so the preparation and the gate cannot disagree about
+what a shared problem is. They are the rule `CMATH-train` and `MBPP-train` follow.
+What they drop here is small and specific:
 
 - The equilateral triangle problem whose answer is 315 is in both splits, filed as
   Level 5 Geometry in `geometry/train` and as Level 3 Precalculus in
@@ -243,31 +237,23 @@ specific:
   two different solution texts, which is why the deduplication above it does not see
   it either.
 
-Without these two reductions the overlap gate fails on `MATH-train x MATH-test`, which
-is how both were found.
+Without them the overlap gate fails on `MATH-train x MATH-test`.
 
 The subtraction is not a manifest field and cannot be switched off, because there is
 no configuration of this repository in which a MATH training artifact should keep a
 test problem. It builds the test side with the builder that writes `MATH-test`, so
 what it subtracts is exactly what `MATH-test` is prepared as.
 
-Under the paper's one month older training set the number to compare against is 7,500,
-the canonical MATH train split: the public repository has dropped the two rows with no
-extractable answer since 0.2.0, and drops the repeat and the shared problem from 0.2.4
-on.
+The paper counts the canonical split, 7,500 problems; the prepared file is 4 rows
+smaller for the reasons in the table.
 
 The manifest pins this artifact by `sha256`, not by `expected_rows`, so the count
 above is documentation and the `sha256` pin is the gate.
 
-> Correction, and the reason this section changed. Until now the training artifact
-> was pinned to the mirror `qwedsacf/competition_math`. That mirror has a single
-> split, it is named `train`, and it holds 12,500 rows: the MATH train set and the
-> MATH test set together. Every MATH500 problem is a MATH test problem, so the
-> training file contained the whole MATH500 benchmark. The manifest was wrong, and
-> the overlap gate now fails on exactly this mistake.
-
 > Note: if you swap the upstream source, you must repin the revision and regenerate
-> the sha256 pins.
+> the sha256 pins. Mind the split: the mirror `qwedsacf/competition_math` has a single
+> split named `train` that holds the MATH train and test sets together, 12,500 rows.
+> The overlap gate fails on it.
 
 ### MATH-test
 
@@ -287,8 +273,8 @@ else.
 It is an evaluation artifact under the naming contract above, never a training
 one. `check_overlap.py` therefore intersects it with every training file on each
 strict run, and the count it prints for `MATH-train x MATH-test` has to be zero.
-Two things read it: `configs/tasks/math_screen.yaml`, the task file of the E1
-screening pass, and the pool below.
+Two things read it: `configs/tasks/math_screen.yaml`, the task file of the probe
+that selects the question pool, and the pool below.
 
 The `sha256` pin is set, so it is the gate and `expected_rows: 5000` is
 documentation: the strict pass compares the file against the pin and stops
@@ -299,13 +285,22 @@ above. Repinning after a deliberate change to the artifact is
 ### MATH-pool
 
 - Built from: `MATH-test`, not from an upstream download
-- Selection: `configs/data/pool_informative_ids.json`, the id list the E1
-  screening pass writes
+- Selection: `configs/data/pool_informative_ids.json`, the list of its 500 ids
 - Output: `data/MATH/pool_informative.jsonl` (manifest entry `MATH-pool`, which
   is `optional: true` and pins no `expected_rows`, because the row count is the
   length of that list)
 
-The pool holds the screened questions the E1 reliability measurement runs on.
+The measurements of Section 3 (E1 and E1b) run on this pool. A question enters
+when a probe of the 2-agent workflow on Qwen3-4B, 2 alternatives with 2
+continuations each under seed 7, returns rewards that are not all equal: 629 of
+the 4,999 questions of `MATH-test` do, and the pool is 500 of them. On the other
+questions every continuation of the probe returned the same reward, so there is
+little credit to rank there. The pool is the first 500 that qualify, in the order
+of the file. The `screen` block of the id list records these counts,
+`configs/tasks/math_screen.yaml` is the task file of the probe, and
+`scripts/70_rebuild/question_pool.py` turns the probe's bucket file into the id
+list.
+
 The repository ships the id list and not the problem statements, so it
 redistributes no dataset row. The builder reads `data/MATH/test_full.jsonl`,
 takes the rows the list names in the order the list gives, and fails when one of
@@ -313,21 +308,15 @@ the ids is not there rather than writing a shorter file.
 
 Both sides compute an id with `row_id` in `c3/analysis/rebuild/pool_ids.py`: the
 `unique_id` of the row, or the first 16 hexadecimal characters of the SHA256 of
-its problem statement when it has no `unique_id`. The screening pass that writes
-the list calls the same function, so the two sides cannot disagree about what a
-row is called.
+its problem statement when it has no `unique_id`. The ids in the list were
+written with the same function, so the two sides agree about what a row is
+called. With an empty id list the builder prints a skip line and writes nothing.
 
-Until that pass has run, `unique_ids` is empty. The builder then prints
-
-```text
-[SKIP] MATHPOOL: pool_informative_ids.json is empty; run the E1 screening pass first
-```
-
-and writes nothing. The consumers of the prepared file are the six task files of
-the depth study (`math_a2`, `math_a3`, `math_mt4`, `math_branch`, `math_c5`,
-`math_c10`), which declare it as the `MATHPOOL` evaluation suite; they are read
-by the E1 and E3a cell drivers, which default to `--split MATHPOOL`, and by
-nothing on the paper training path.
+The consumers of the prepared file are the six workflow task files (`math_a2`,
+`math_a3`, `math_mt4`, `math_branch`, `math_c5`, `math_c10`), which declare it as
+the `MATHPOOL` evaluation suite. The E1 and E1b cell drivers read it by default
+(`--split MATHPOOL`), the E3a driver reads the first 150 questions of MATH500
+(`--split MATH500`), and nothing on the paper training path reads the pool.
 
 ### GSM8K-test
 
@@ -362,28 +351,6 @@ makes the training artifact disjoint from the evaluation artifact. Statements ar
 compared after trimming and collapsing whitespace, never by id, because the same
 problem can carry a different id in two splits.
 
-> Correction, and the reason this section changed. The revision pinned until now
-> (`9b140b4015a1c33b1f91fdb04400cefb9ea6db7e`) has no test split at all: it has only
-> `validation`. The manifest asked for `test` anyway, the loader fell back to the
-> only data file in the repository, and `data/CMATH/test.jsonl` came out as a
-> byte-for-byte copy of `data/CMATH/train.jsonl`. Any CMATH number measured on that
-> file was measured on training problems. The loader now fails instead of
-> substituting a split, and the gate would catch the copy independently.
-
-### HumanEval
-
-- Upstream HF ID: `openai/openai_humaneval`
-- Split: `test`
-- Revision: pinned commit SHA
-- Output: `data/HumanEval/test.jsonl`
-
-### APPS
-
-- Upstream HF ID: `codeparrot/apps`
-- Split: `test`
-- Revision: pinned commit SHA
-- Output: `data/APPS/test.jsonl`
-
 ### MBPP-train / MBPP-test
 
 - Upstream HF ID: `google-research-datasets/mbpp` (`config: full`)
@@ -402,11 +369,10 @@ go:
 | `MBPP-test` (this revision of the `full` config ships three problems in both splits) | 3 | 371 |
 | `MBPP+` (drawn from the sanitized MBPP, so it spans the train id range too) | 54 | 317 |
 
-The second line is what issue 2 uncovered: 108 of the 378 MBPP+ task ids are MBPP
-train-split ids, and the overlap gate could not see it while the MBPP+ artifact had no
-problem statement in it. The subtraction keys on the same normalized problem text the
-gate compares, so the two cannot disagree, and `check_overlap.py` verifies the result
-against both evaluation artifacts on every strict run.
+108 of the 378 MBPP+ task ids are MBPP train-split ids, which is where the second line
+comes from. The subtraction keys on the same normalized problem text the gate compares,
+so the two cannot disagree, and `check_overlap.py` verifies the result against both
+evaluation artifacts on every strict run.
 
 Two things a reader of the counts should know. `MBPP-test` holds 500 rows and 499
 distinct problems, and `MBPP+` holds 378 rows and 376 distinct problems: upstream repeats
@@ -418,6 +384,18 @@ As with `MATH-train`, the manifest pins these artifacts by `sha256` and declares
 no `expected_rows` for them, so the counts above are documentation and the `sha256`
 pin is the gate.
 
+The sandbox of `c3/envs/code/executor.py` admits a whitelist of standard-library
+modules, so a few reference solutions do not pass their own tests: MBPP-test 100, 137,
+303, 307, 442 and 493, and MBPP-train 663, 717, 836, 910 and 938. A perfect score on
+MBPP-test is therefore 494 of 500, 98.8%. `C3_CODE_EXTRA_IMPORTS=array,copy,datetime,sys`
+admits the modules these programs import; 493 is refused because its test text is longer
+than `C3_CODE_MAX_ASSERT_CHARS`.
+
+Builtins are a whitelist too. `super`, `property`, `classmethod`, `staticmethod`, `hash`,
+`hex`, `oct`, `bytes`, `format` and `input` are not on it, nor are exception classes such
+as `ZeroDivisionError` and `NotImplementedError`: a program that uses one of them fails
+with a `NameError`.
+
 ### MBPP+ (EvalPlus-pinned with strict provenance)
 
 - Manifest entry name: `MBPP+`
@@ -427,11 +405,8 @@ pin is the gate.
 
 #### What an EvalPlus task holds, and what the row holds
 
-The row builder that shipped through v0.2.3 read `text`, `code`, `test_list` and
-`test_setup_code` out of an EvalPlus task. An EvalPlus 0.3.1 task has none of those
-keys, so all 378 prepared rows came out with a value in `task_id` and `source` and
-nothing anywhere else, and the `sha256` pin matched that empty file byte for byte on
-every strict run. That is issue 2. The keys a task really has, and where each one goes:
+An EvalPlus 0.3.1 task has none of MBPP's column names (`text`, `code`, `test_list`,
+`test_setup_code`). The keys it has, and where each one goes:
 
 | EvalPlus key | Content | Prepared row |
 |---|---|---|
@@ -453,9 +428,8 @@ compares in memory.
 The statement is taken out of the docstring rather than written in as it stands. A
 docstring never equals a sentence, so a row carrying the raw prompt would leave
 `check_overlap.py` matching nothing at all and reporting a clean file whatever the file
-held. With the statement extracted, 152 of the 378 match an MBPP problem and the gate
-does its job: 54 of them occur in the training file, which is why `MBPP-train` is now
-written minus them as well.
+held. With the statement extracted, 152 of the 378 match an MBPP problem, and 54 of
+them occur in the training split, which is why `MBPP-train` is written minus them.
 
 #### How the tests work
 
@@ -469,7 +443,7 @@ a value that serializes to 1.29 GB. The row also carries `n_base_inputs` and
 `n_plus_inputs`, so the file can be checked against EvalPlus without loading EvalPlus.
 
 The comparison is EvalPlus's, rewritten for a sandbox that whitelists the standard
-library and has no numpy: the set comparison for the 7 entry points EvalPlus names, the
+library and has no numpy: the set comparison for the 8 entry points EvalPlus names, the
 output-is-not-None rule for its 3, the two problems it judges against a second
 implementation of its own, and its float tolerance, which starts at the task's `atol`,
 becomes `1e-06` the first time an expected value is a float, and stays there for the rest
@@ -500,7 +474,7 @@ Three consequences of judging against a live reference rather than against store
   into an `RLIMIT_CPU` of timeout plus one in the child. At 60 that problem would have
   had three seconds of headroom and would have scored 0 for every candidate on any
   machine slower than the one it was measured on.
-- `cmath` is on the sandbox import whitelist since 0.2.4. Three MBPP+ problems are about
+- `cmath` is on the sandbox import whitelist because three MBPP+ problems are about
   complex numbers, and neither their reference nor any correct answer to them can run
   without it.
 - `Mbpp/596` needs `sys`, which is not on that whitelist and will not be put there for
@@ -509,34 +483,27 @@ Three consequences of judging against a live reference rather than against store
   therefore measured on 378 problems of which one is unreachable; set
   `C3_CODE_EXTRA_IMPORTS=sys` if you want it scored.
 
-One thing this design does not close, stated rather than hidden: the candidate and the
-generated harness share one namespace, so a candidate that defines a global with the name
-of a builtin the comparison uses (`len`, `zip`, `isinstance`, `abs`, `type` and a few
-more) is read by the comparison too, and could in principle turn a failure into a pass.
-Capturing its own function and rebinding the reference's imports is what stops the direct
-forgeries; this one needs the evaluator to give `test_setup_code` a namespace of its own
-and hand out only the entry point, which is a change to the execution model and is filed
-for 0.2.5 rather than done here. Nothing in the 378 reference solutions collides with
-those names, which the self check would report if it did.
+#### What the code score does not guard against
+
+The program and its tests run in one process and one namespace. A program can define a
+global with the name of a builtin the comparison uses, return an object that compares
+equal to everything, or reach the evaluator through the interpreter's internals, and each
+of these turns a failure into a pass. The score is for programs that try to solve the
+problem, not for adversarial ones. The process has CPU-time and memory limits, and it is
+not a security boundary: run it in a container, as a user without credentials.
 
 #### Strict-mode behavior
 
 - The manifest pins `evalplus@<VERSION>`. EvalPlus must be importable and its installed
   version must match exactly.
-- There is no second source. Until 0.2.4 the manifest also accepted
-  `fallback_mbpp@<HF_COMMIT_SHA>`, which wrote the MBPP test problems with the three
-  original MBPP assertions under the MBPP+ name whenever EvalPlus was unavailable. That
-  is MBPP and not MBPP+, and a file that quietly holds another benchmark is worse than a
-  file that is missing, so preparation now fails and says so.
+- There is no second source: when EvalPlus is unavailable, preparation fails and says so.
 
 ### Candidate evaluation benchmarks (start-accuracy probe)
 
-Five evaluation-only artifacts exist: they are benchmarks on which the start
-accuracy of a frozen policy is measured before any of them is adopted. They are
-evaluation only; the main task evaluates on four of them (Minerva-Math, AMC23,
-AIME24, AIME25) since the evaluation protocol of 2026-09-15; nothing trains on
-them. They are prepared by the default run
-(`--prepare_candidate_benchmarks`, which defaults to `1`).
+These five are evaluation-only benchmarks on which the start accuracy of the base
+model was measured. The long-generation run (Table 7) is evaluated on four of them:
+Minerva-Math, AMC23, AIME24 and AIME25. Nothing trains on them. They are prepared by
+the default run (`--prepare_candidate_benchmarks`, which defaults to `1`).
 
 | Manifest name | Upstream HF ID | Split | Rows upstream | Output |
 |---|---|---|---|---|
@@ -551,22 +518,14 @@ Three of the five need more than a column rename:
 - `AIME24` has no answer column at all. Its answer is the content of the last
   `\boxed{}` of the `solution` column, and a row whose extraction comes back
   empty fails the preparation instead of becoming an unscorable row.
-- `OlympiadBench` keeps its answer in `final_answer`, a list of strings, and
-  keeps any unit out of it in a separate `unit` column. The reward path compares
-  one string, so `source.multi_answer_policy` (`drop`, `first` or `join_comma`)
-  and `source.unit_policy` (`drop`, `ignore` or `append`) say what the single
-  answer string of a prepared row is. The manifest ships `drop` for both, so a
-  row with more than one answer and a row that carries a unit are not prepared at
-  all. `DECIDE-ME` is the unset sentinel for either field and the builder refuses
-  to run while one of them holds it, the same contract as a `PIN-ME` revision. Of
-  the 674 rows, 93 carry more than one answer and 9 carry a unit, so the choice
-  moves the row count as well as the answers, which is why no `expected_rows` is
-  pinned for this entry.
+- `OlympiadBench` has 93 rows with several answers (`is_multiple_answer`) and 9
+  with a unit in a column of its own. The scorer compares one string, so these
+  rows are not prepared; one row is both, and 573 of the 674 remain.
 - `math-ai/olympiadbench` is used rather than `Hothan/OlympiadBench`, which is
   the same subset. Upstream files the English text-only open-ended maths subset
   under config `OE_TO_maths_en_COMP` and split `train`; the mirror ships the same
   674 rows under a real `test` split, so the split name in the manifest means
-  what it says and the repository-file fallback of `prepare_math.py` can find it.
+  what it says.
 
 The probe that consumes these files is `scripts/70_rebuild/eval_probe.py`, driven
 by `configs/tasks/math_eval_probe.yaml`.
@@ -606,13 +565,12 @@ by `configs/tasks/math_eval_probe.yaml`.
 
 - **`[FAIL] MBPP+: EvalPlus version mismatch / not importable`**
   - Manifest pins `evalplus@...` but environment does not match.
-  - Fix: install the pinned EvalPlus version, or intentionally repin to `fallback_mbpp@...` in a clean environment.
+  - Fix: install the pinned EvalPlus version.
 
 - **`[FAIL] <name>: row N has an empty problem statement`** or
   **`[FAIL] <name>: row N has no tests`**
   - The write door refused the artifact, and nothing was written.
-  - Typical cause: the upstream columns are not the ones the row builder reads, which
-    is how the empty MBPP+ file and the answerless CMATH files were produced.
+  - Typical cause: the upstream columns are not the ones the row builder reads.
   - Fix the field mapping or repin the revision. Never work around this one by
     removing the check: an evaluation suite whose rows have no statement scores
     nothing and reports it as a result.

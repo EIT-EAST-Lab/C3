@@ -448,11 +448,7 @@ class CriticModelActor(BaseModelActor):
         """Append experience(s) to replay buffer (single or list)."""
         rb = self.trainer.replay_buffer
         if isinstance(experience, list):
-            try:
-                rb.extend(experience)
-            except Exception:
-                for e in experience:
-                    rb.append(e)
+            rb.extend(experience)
         else:
             rb.append(experience)
 
@@ -502,7 +498,7 @@ except Exception:
 
 
 # =============================================================================
-# Q-critic actor (C3/MAGRPO credit scoring)
+# Q-critic actor (the optional value_assisted and value_only credit variants of C3)
 # =============================================================================
 @ray.remote(num_gpus=1)
 class QCriticModelActor(BaseModelActor):
@@ -863,7 +859,7 @@ class QCriticModelActor(BaseModelActor):
         ctx_limit = int(cfg.get("ctx_limit", 2048) or 2048)
 
         disable_ckpt_during_train = bool(cfg.get("disable_ckpt_during_train", False))
-        max_grad_norm = float(cfg.get("max_grad_norm", getattr(args, "max_grad_norm", 0.5) or 0.5))
+        max_grad_norm = float(cfg.get("max_grad_norm", getattr(args, "max_norm", 1.0) or 1.0))
 
         amp_enabled = bool(getattr(args, "bf16", False) or getattr(args, "fp16", False))
         amp_dtype = torch.bfloat16 if bool(getattr(args, "bf16", False)) else torch.float16

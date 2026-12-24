@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from typing import List, Optional
+import logging
+from typing import Any, List, Optional
 
+from c3.envs.registry import RewardBackendUnavailable
 from c3.rewards.base import RewardRequest, RewardResult
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_env_name(env_name: str) -> str:
@@ -82,6 +86,12 @@ class NoneRewardProvider(RewardProvider):
 
 
 class EnvRewardProvider(RewardProvider):
+    """The task's own reward function, one answer at a time.
+
+    An answer whose scoring raises counts as 0 and is logged. When every answer of a
+    batch raises, the scorer is broken rather than the answers, and the run stops.
+    """
+
     def __init__(self, *, env_name: str):
         self.env_name = env_name
         try:
@@ -93,6 +103,8 @@ class EnvRewardProvider(RewardProvider):
 
     def compute(self, batch: List[RewardRequest]) -> List[Optional[RewardResult]]:
         out: List[Optional[RewardResult]] = []
+        scored = 0
+        errors: List[str] = []
         for req in batch:
             if self._fn is None:
                 out.append(None)
@@ -114,17 +126,12 @@ class EnvRewardProvider(RewardProvider):
                 label = recovered
                 label_empty = False
 
-
-            # For CodeEnv, allow label to be empty (judging comes from dataset_meta/tests).
-            if label_empty and not _allow_empty_label(req_env_name):
-                out.append(None)
-                continue
-
             pred = str(req.meta.get("answer_text", ""))
 
             # Keep label optional to support CodeEnv.
             label_arg = None if label_empty else str(label)
 
+            scored += 1
             try:
                 r, info = self._fn(
                     prediction=pred,
@@ -132,15 +139,30 @@ class EnvRewardProvider(RewardProvider):
                     meta=req.meta,
                 )
                 out.append(RewardResult(reward=float(r), score=float(r), source="env", info=info))
+            except RewardBackendUnavailable:
+                raise
             except Exception as e:
+                errors.append(f"{type(e).__name__}: {e}")
                 out.append(
                     RewardResult(
                         reward=0.0,
                         score=0.0,
                         source="env",
-                        info={"error": f"{type(e).__name__}: {e}", "env_name": req_env_name},
+                        info={"error": errors[-1], "env_name": req_env_name},
                     )
                 )
+        if errors:
+            if scored > 1 and len(errors) == scored:
+                raise RuntimeError(
+                    f"[reward] scoring raised on every one of the {scored} answers of this batch; "
+                    f"the first error: {errors[0]}"
+                )
+            logger.warning(
+                "[reward] scoring raised on %d of %d answers, which count as 0; the first error: %s",
+                len(errors),
+                scored,
+                errors[0],
+            )
         return out
 
 

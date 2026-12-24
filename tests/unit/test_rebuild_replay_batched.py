@@ -1,15 +1,12 @@
-"""Tests for the cross bucket batched replay path.
+"""Tests for how a bucket is generated, alone and inside a cell.
 
 What is pinned here.
 
-First, equivalence. `c3.analysis.replay_batched.run_buckets_batched` must build
-the same buckets as a loop over `ReplayRunner.run_bucket`: same number of
-alternatives, same number of replays per alternative, same recorded downstream
-actions, same meta keys apart from the seed scheme it adds. With a policy whose
-text ignores the seed the two paths must agree byte for byte, including the
-bucket identifier, which is the strongest form this can take. With a policy
-whose text depends on the seed only the structure can agree, because the two
-paths derive seeds differently on purpose.
+First, that there is one implementation. `ReplayRunner.run_bucket` is
+`run_buckets_batched` with a single state, so a loop over the first and one call
+of the second write the same bytes, under a policy whose text depends on the
+seed. The replays of one alternative are separate draws: under that policy no
+two of them read the same.
 
 Second, the batching itself: how many calls reach the policy, and that cutting a
 stage into chunks changes nothing but the number of calls.
@@ -17,9 +14,8 @@ stage into chunks changes nothing but the number of calls.
 Third, the seed function, which has to be a pure function of the slot it names,
 stable across processes, or a replay cannot be reproduced.
 
-Fourth, that the flag is off by default, so the sequential path is untouched.
-`LEGACY_BUCKETS_SHA256` was captured from `build-buckets` before the flag
-existed and is compared against the output of the current code.
+Fourth, that `build-buckets --batched` changes how many prompts reach the engine
+at once and nothing in the file it writes.
 
 Everything runs on fake policies, so no model, no GPU and no torch are needed.
 The two policy adapters that do need an engine (`_VLLMPolicy`, `_HFPolicy`) are
@@ -44,11 +40,6 @@ from c3.analysis import analysis as analysis_cli  # noqa: E402
 from c3.analysis import replay as replay_mod  # noqa: E402
 from c3.analysis import replay_batched as batched_mod  # noqa: E402
 from c3.analysis.buckets import read_buckets_jsonl, write_buckets_jsonl  # noqa: E402
-
-
-# Output of `build-buckets` on the fixture below, taken with the code that had
-# no --batched flag (2026-09-15). The flag must not move these bytes.
-LEGACY_BUCKETS_SHA256 = "e78e914b338c8d3e149a2d15d3d436c8a4412af6ac4fe4848d1fb37189168df4"
 
 
 # ---------------------------------------------------------------------------
@@ -98,12 +89,7 @@ class _CountingPolicy:
 
 
 class _PromptOnlyPolicy(_CountingPolicy):
-    """Same, except the text ignores the seed.
-
-    Under this policy the batched path and the sequential path must produce
-    identical bytes, which isolates prompt assembly and ordering from the seed
-    scheme.
-    """
+    """Same, except the text ignores the seed."""
 
     def texts(self, prompt: str, n: int, seed: Any) -> List[str]:
         head = _digest(str(prompt))
@@ -197,12 +183,12 @@ def _make_runner(
     evaluator: Any = None,
     seed: int = 0,
 ) -> replay_mod.ReplayRunner:
-    """A real ReplayRunner wired to fakes, so the batched path sees the real thing."""
+    """A real ReplayRunner wired to fakes."""
     dataset = [
         {"id": f"{tag}-q{i}", "input": f"question {i} of {tag}", "answer": "42"} for i in range(n_questions)
     ]
     return replay_mod.ReplayRunner(
-        task_spec=f"wp-r7-{tag}",
+        task_spec=f"batched-{tag}",
         policy=policy,
         evaluator=evaluator if evaluator is not None else _Evaluator(),
         prompt_renderer=_Renderer(),
@@ -255,14 +241,13 @@ def _make_cfg(
 def _as_rows(buckets: Sequence[Any], path: Path) -> List[Dict[str, Any]]:
     """Write buckets through the real writer and read them back as dicts.
 
-    Going through the writer is what gives each row its bucket_id, which is
-    exactly the field the two paths have to agree on.
+    Going through the writer is what gives each row its bucket_id.
     """
     write_buckets_jsonl(path, list(buckets), overwrite=True)
     return list(read_buckets_jsonl(path))
 
 
-def _both_paths(
+def _both_ways(
     policy_factory: Callable[[], Any],
     *,
     roles_topo: Sequence[str],
@@ -270,159 +255,83 @@ def _both_paths(
     tag: str,
     cfg: replay_mod.ReplayConfig,
     tmp_path: Path,
-    batch_prompts: int = batched_mod.DEFAULT_BATCH_PROMPTS,
 ) -> Dict[str, Any]:
-    """Run the sequential path and the batched path over the same inputs."""
-    seq_policy = policy_factory()
-    seq_runner = _make_runner(seq_policy, roles_topo=roles_topo, n_questions=n_questions, tag=tag)
-    seq_states = _restart_states(seq_runner, cfg.target_role, n_questions)
-    seq_buckets = [seq_runner.run_bucket(state, cfg) for state in seq_states]
+    """Build one cell a bucket at a time, then again in a single call."""
+    loop_policy = policy_factory()
+    loop_runner = _make_runner(loop_policy, roles_topo=roles_topo, n_questions=n_questions, tag=tag)
+    loop = [loop_runner.run_bucket(state, cfg) for state in _restart_states(loop_runner, cfg.target_role, n_questions)]
 
-    bat_policy = policy_factory()
-    bat_runner = _make_runner(bat_policy, roles_topo=roles_topo, n_questions=n_questions, tag=tag)
-    bat_states = _restart_states(bat_runner, cfg.target_role, n_questions)
-    bat_buckets = batched_mod.run_buckets_batched(
-        bat_runner,
-        bat_states,
+    cell_policy = policy_factory()
+    cell_runner = _make_runner(cell_policy, roles_topo=roles_topo, n_questions=n_questions, tag=tag)
+    cell = batched_mod.run_buckets_batched(
+        cell_runner,
+        _restart_states(cell_runner, cfg.target_role, n_questions),
         cfg,
         target_role=cfg.target_role,
         next_role=cfg.next_role,
-        batch_prompts=batch_prompts,
     )
 
     return {
-        "seq_policy": seq_policy,
-        "bat_policy": bat_policy,
-        "seq_rows": _as_rows(seq_buckets, tmp_path / "sequential.jsonl"),
-        "bat_rows": _as_rows(bat_buckets, tmp_path / "batched.jsonl"),
-        "seq_buckets": seq_buckets,
-        "bat_buckets": bat_buckets,
+        "loop_policy": loop_policy,
+        "cell_policy": cell_policy,
+        "loop_rows": _as_rows(loop, tmp_path / "loop.jsonl"),
+        "cell_rows": _as_rows(cell, tmp_path / "cell.jsonl"),
     }
 
 
 # ---------------------------------------------------------------------------
-# 1. Equivalence with the sequential path
+# 1. One implementation, and every replay its own draw
 # ---------------------------------------------------------------------------
 
 
-def test_structure_matches_the_sequential_path(tmp_path: Path) -> None:
-    cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=3, num_completions=2)
-    run = _both_paths(
-        _CountingPolicy,
-        roles_topo=_roles(4),
-        n_questions=4,
-        tag="struct",
-        cfg=cfg,
-        tmp_path=tmp_path,
-    )
-
-    seq_rows, bat_rows = run["seq_rows"], run["bat_rows"]
-    assert len(seq_rows) == len(bat_rows) == 4
-
-    for before, after in zip(seq_rows, bat_rows):
-        assert after["question_id"] == before["question_id"]
-        assert after["ctx_hash"] == before["ctx_hash"]
-        assert after["target_role"] == before["target_role"]
-        assert after["restart"] == before["restart"]
-
-        assert len(after["candidates"]) == len(before["candidates"]) == 3
-        for cand_after, cand_before in zip(after["candidates"], before["candidates"]):
-            assert cand_after["j"] == cand_before["j"]
-            assert len(cand_after["returns"]) == len(cand_before["returns"]) == 2
-            assert len(cand_after["next_actions"]) == len(cand_before["next_actions"]) == 2
-
-        # The batched path adds exactly one meta key and changes no other.
-        assert set(after["meta"]) == set(before["meta"]) | {"seed_scheme"}
-        assert after["meta"]["seed_scheme"] == "batched_v1"
-        for key, value in before["meta"].items():
-            assert after["meta"][key] == value
-
-        assert isinstance(after["bucket_id"], str) and after["bucket_id"].startswith("bkt_")
-
-
-def test_a_seed_sensitive_policy_gives_different_text_on_the_two_paths(tmp_path: Path) -> None:
-    """The seed schemes differ on purpose, so the sampled text must differ too."""
-    cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=3, num_completions=2)
-    run = _both_paths(
-        _CountingPolicy,
-        roles_topo=_roles(4),
-        n_questions=4,
-        tag="struct",
-        cfg=cfg,
-        tmp_path=tmp_path,
-    )
-    seq_text = [c["action_text"] for row in run["seq_rows"] for c in row["candidates"]]
-    bat_text = [c["action_text"] for row in run["bat_rows"] for c in row["candidates"]]
-    assert seq_text != bat_text
-
-
-def test_a_seed_independent_policy_gives_identical_buckets(tmp_path: Path) -> None:
-    """Take the seed out of the picture and the two paths agree byte for byte."""
-    cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=3, num_completions=2)
-    run = _both_paths(
-        _PromptOnlyPolicy,
-        roles_topo=_roles(4),
+@pytest.mark.parametrize(
+    "policy_factory, k, target_role, next_role, n, c",
+    [
+        (_CountingPolicy, 2, "r0", "r1", 4, 3),
+        (_CountingPolicy, 4, "r0", "r1", 3, 2),
+        (_CountingPolicy, 4, "r1", "r3", 3, 2),
+        (_SmallPoolPolicy, 3, "r0", "r1", 4, 1),
+    ],
+)
+def test_a_bucket_is_the_same_alone_and_inside_a_cell(
+    tmp_path: Path, policy_factory: Callable[[], Any], k: int, target_role: str, next_role: str, n: int, c: int
+) -> None:
+    cfg = _make_cfg(target_role=target_role, next_role=next_role, num_candidates=n, num_completions=c)
+    run = _both_ways(
+        policy_factory,
+        roles_topo=_roles(k),
         n_questions=5,
-        tag="identical",
+        tag=f"same{k}",
         cfg=cfg,
         tmp_path=tmp_path,
     )
-
-    seq_rows, bat_rows = run["seq_rows"], run["bat_rows"]
-    assert len(seq_rows) == len(bat_rows) == 5
-    for before, after in zip(seq_rows, bat_rows):
-        stripped = dict(after)
-        meta = dict(after["meta"])
-        assert meta.pop("seed_scheme") == "batched_v1"
-        stripped["meta"] = meta
-        assert stripped == before, f"bucket {before['question_id']} differs"
-
-    # bucket_id is part of that comparison, so state it once on its own.
-    assert [row["bucket_id"] for row in bat_rows] == [row["bucket_id"] for row in seq_rows]
+    assert len(run["loop_rows"]) == 5
+    assert run["loop_rows"] == run["cell_rows"]
+    assert all(row["meta"]["seed_scheme"] == batched_mod.SEED_SCHEME for row in run["loop_rows"])
+    assert run["loop_policy"].sequences == run["cell_policy"].sequences
 
 
-def test_two_role_workflow_matches_the_batched_next_branch(tmp_path: Path) -> None:
-    """K=2 is the one case the sequential path already batches.
-
-    Structure has to match, but the downstream text cannot be compared byte for
-    byte even under a seed independent policy, and that is not a defect: the
-    sequential branch draws the c replays of one alternative as n=c inside a
-    single call, while the batched path draws them as c calls of n=1 with a seed
-    each. On an engine both are c independent samples; on a fake that enumerates
-    within a call they differ. The number of samples is the same either way.
-    """
-    cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=4, num_completions=3)
-    run = _both_paths(
-        _PromptOnlyPolicy,
-        roles_topo=_roles(2),
+@pytest.mark.parametrize("k", [2, 3, 4])
+def test_the_replays_of_one_alternative_are_separate_draws(tmp_path: Path, k: int) -> None:
+    """Every replay has a seed of its own, whatever the number of roles after the target."""
+    cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=3, num_completions=4)
+    run = _both_ways(
+        _CountingPolicy,
+        roles_topo=_roles(k),
         n_questions=3,
-        tag="k2",
+        tag="draws",
         cfg=cfg,
         tmp_path=tmp_path,
     )
-
-    assert len(run["bat_rows"]) == len(run["seq_rows"]) == 3
-    for before, after in zip(run["seq_rows"], run["bat_rows"]):
-        assert after["ctx_hash"] == before["ctx_hash"]
-        assert after["restart"] == before["restart"]
-        assert set(after["meta"]) == set(before["meta"]) | {"seed_scheme"}
-        assert len(after["candidates"]) == len(before["candidates"]) == 4
-
-        for cand_after, cand_before in zip(after["candidates"], before["candidates"]):
-            # Stage A is one call of n=4 on both paths, so the alternatives, and
-            # with them the bucket identity, are the same text.
-            assert cand_after["action_text"] == cand_before["action_text"]
-            assert len(cand_after["next_actions"]) == len(cand_before["next_actions"]) == 3
-            assert len(cand_after["returns"]) == len(cand_before["returns"]) == 3
-        assert after["bucket_id"] == before["bucket_id"]
-
-    assert run["bat_policy"].sequences == run["seq_policy"].sequences
+    for row in run["loop_rows"] + run["cell_rows"]:
+        for cand in row["candidates"]:
+            assert len(cand["returns"]) == len(cand["next_actions"]) == 4
+            assert len(set(cand["next_actions"])) == 4
 
 
-def test_deduplication_shortfall_lands_the_same_way_on_both_paths(tmp_path: Path) -> None:
-    """A policy that repeats itself must leave both paths with the same count."""
+def test_a_bucket_that_runs_out_of_distinct_texts_records_the_shortfall(tmp_path: Path) -> None:
     cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=4, num_completions=1)
-    run = _both_paths(
+    run = _both_ways(
         _SmallPoolPolicy,
         roles_topo=_roles(3),
         n_questions=6,
@@ -431,18 +340,17 @@ def test_deduplication_shortfall_lands_the_same_way_on_both_paths(tmp_path: Path
         tmp_path=tmp_path,
     )
 
-    got = [row["meta"]["candidate_total_got"] for row in run["bat_rows"]]
-    assert got == [row["meta"]["candidate_total_got"] for row in run["seq_rows"]]
+    got = [row["meta"]["candidate_total_got"] for row in run["cell_rows"]]
     # The fixture is only worth anything if it actually starves some buckets and
     # leaves the groups of different sizes.
     assert min(got) < 4
     assert len(set(got)) > 1
-    for row in run["bat_rows"]:
+    for row in run["cell_rows"]:
         assert len(row["candidates"]) == row["meta"]["candidate_total_got"]
         assert row["meta"]["credit_n"] == min(4, row["meta"]["candidate_total_got"])
 
 
-def test_extra_v_samples_and_a_real_action_at_j0_behave_as_in_run_bucket(tmp_path: Path) -> None:
+def test_extra_v_samples_and_a_real_action_at_j0(tmp_path: Path) -> None:
     cfg = _make_cfg(
         target_role="r0",
         next_role="r1",
@@ -454,7 +362,7 @@ def test_extra_v_samples_and_a_real_action_at_j0_behave_as_in_run_bucket(tmp_pat
     # A seed independent policy would hand the same text back on the n=1 round
     # and on the top up round, so the seed sensitive one is the honest fixture
     # here: with a real engine those two rounds carry different seeds.
-    run = _both_paths(
+    run = _both_ways(
         _CountingPolicy,
         roles_topo=_roles(3),
         n_questions=3,
@@ -462,37 +370,34 @@ def test_extra_v_samples_and_a_real_action_at_j0_behave_as_in_run_bucket(tmp_pat
         cfg=cfg,
         tmp_path=tmp_path,
     )
-    for before, after in zip(run["seq_rows"], run["bat_rows"]):
-        assert after["meta"]["real_j"] == before["meta"]["real_j"] == 0
-        assert after["meta"]["credit_n"] == before["meta"]["credit_n"] == 2
-        assert after["meta"]["v_extra_n"] == before["meta"]["v_extra_n"] == 2
-        assert after["meta"]["candidate_total_req"] == before["meta"]["candidate_total_req"] == 4
-        assert len(after["candidates"]) == len(before["candidates"]) == 4
+    assert run["loop_rows"] == run["cell_rows"]
+    for row in run["cell_rows"]:
+        assert row["meta"]["real_j"] == 0
+        assert row["meta"]["credit_n"] == 2
+        assert row["meta"]["v_extra_n"] == 2
+        assert row["meta"]["candidate_total_req"] == 4
+        assert len(row["candidates"]) == 4
 
 
 def test_the_target_role_may_be_last_in_the_workflow(tmp_path: Path) -> None:
     """No role after the target means no generation in stage B, only returns."""
     cfg = _make_cfg(target_role="r2", next_role=None, num_candidates=2, num_completions=2, record_next=False)
-    run = _both_paths(
-        _PromptOnlyPolicy,
+    run = _both_ways(
+        _CountingPolicy,
         roles_topo=_roles(3),
         n_questions=2,
         tag="tail",
         cfg=cfg,
         tmp_path=tmp_path,
     )
-    for before, after in zip(run["seq_rows"], run["bat_rows"]):
-        for cand in after["candidates"]:
+    assert run["loop_rows"] == run["cell_rows"]
+    for row in run["cell_rows"]:
+        for cand in row["candidates"]:
             assert cand["next_actions"] == []
             assert len(cand["returns"]) == 2
-        meta = dict(after["meta"])
-        meta.pop("seed_scheme")
-        stripped = dict(after)
-        stripped["meta"] = meta
-        assert stripped == before
 
 
-def test_the_batched_path_repeats_itself_byte_for_byte(tmp_path: Path) -> None:
+def test_the_same_inputs_give_the_same_bytes(tmp_path: Path) -> None:
     cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=3, num_completions=2)
 
     def _one(name: str) -> bytes:
@@ -512,34 +417,26 @@ def test_the_batched_path_repeats_itself_byte_for_byte(tmp_path: Path) -> None:
 
 
 def test_call_counts_on_a_ten_role_workflow(tmp_path: Path) -> None:
-    """The whole point of the module: 37 calls where the old path needs 5780."""
+    """A cell of 20 buckets needs as many engine calls as one bucket does: 37."""
     roles = _roles(10)
     cfg = _make_cfg(target_role="r0", next_role="r1", num_candidates=8, num_completions=4)
 
-    bat_policy = _CountingPolicy()
-    bat_runner = _make_runner(bat_policy, roles_topo=roles, n_questions=20, tag="counts")
-    bat_states = _restart_states(bat_runner, "r0", 20)
-    assert bat_policy.sample_calls == 0  # the target role is first, no prefix sampling
-    buckets = batched_mod.run_buckets_batched(bat_runner, bat_states, cfg, target_role="r0", next_role="r1")
-
+    run = _both_ways(
+        _CountingPolicy,
+        roles_topo=roles,
+        n_questions=20,
+        tag="counts",
+        cfg=cfg,
+        tmp_path=tmp_path,
+    )
     roles_after = 9
-    assert bat_policy.sample_many_calls == 1 + 4 * roles_after == 37
-    assert bat_policy.sample_calls == 0
-    assert len(buckets) == 20
+    assert run["cell_policy"].sample_many_calls == 1 + 4 * roles_after == 37
+    assert run["loop_policy"].sample_many_calls == 20 * 37
+    assert run["cell_policy"].sample_calls == run["loop_policy"].sample_calls == 0
 
-    seq_policy = _CountingPolicy()
-    seq_runner = _make_runner(seq_policy, roles_topo=roles, n_questions=20, tag="counts")
-    seq_states = _restart_states(seq_runner, "r0", 20)
-    for state in seq_states:
-        seq_runner.run_bucket(state, cfg)
-
-    per_bucket = 1 + 8 * 4 * roles_after
-    assert per_bucket == 289
-    assert seq_policy.sample_calls == 20 * per_bucket == 5780
-    assert seq_policy.sample_many_calls == 0
-
-    # Same work, same number of sequences; only the packaging changed.
-    assert bat_policy.sequences == seq_policy.sequences
+    # Same work, same number of sequences; only the packaging changes.
+    per_bucket = 8 + 8 * 4 * roles_after
+    assert run["cell_policy"].sequences == run["loop_policy"].sequences == 20 * per_bucket
 
 
 def test_chunking_changes_the_number_of_calls_but_not_the_result(tmp_path: Path) -> None:
@@ -875,7 +772,7 @@ def test_a_policy_without_the_batched_method_still_works() -> None:
 # 6. The command line
 # ---------------------------------------------------------------------------
 
-_FACTORY_MODULE = "c3_wp_r7_fake_runner_factory"
+_FACTORY_MODULE = "c3_test_replay_batched_runner_factory"
 
 _CLI_ROLES = _roles(3)
 
@@ -934,7 +831,7 @@ def _run_cli(out_path: Path, *extra: str, builder: Optional[Callable[[], Any]] =
     )
 
 
-def test_build_buckets_defaults_to_the_sequential_path() -> None:
+def test_build_buckets_goes_one_bucket_at_a_time_by_default() -> None:
     parser = analysis_cli._build_parser()
     args = parser.parse_args(
         [
@@ -976,17 +873,20 @@ def test_build_buckets_defaults_to_the_sequential_path() -> None:
     assert flagged.batch_prompts == 64
 
 
-def test_without_the_flag_the_output_is_the_one_the_old_code_wrote(tmp_path: Path) -> None:
-    out = tmp_path / "legacy.jsonl"
-    _run_cli(out)
-    rows = list(read_buckets_jsonl(out))
+def test_the_flag_changes_no_byte_of_the_output(tmp_path: Path) -> None:
+    def _builder() -> Any:
+        return _cli_runner(policy=_CountingPolicy())
 
-    assert len(rows) == 4
-    assert all("seed_scheme" not in row["meta"] for row in rows)
-    assert hashlib.sha256(out.read_bytes()).hexdigest() == LEGACY_BUCKETS_SHA256
+    plain = tmp_path / "plain.jsonl"
+    batched = tmp_path / "batched.jsonl"
+    _run_cli(plain, builder=_builder)
+    _run_cli(batched, "--batched", builder=_builder)
+
+    assert len(list(read_buckets_jsonl(plain))) == 4
+    assert batched.read_bytes() == plain.read_bytes()
 
 
-def test_the_flag_routes_through_the_batched_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_flag_hands_over_every_state_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: Dict[str, Any] = {}
     real = batched_mod.run_buckets_batched
 
@@ -1007,22 +907,6 @@ def test_the_flag_routes_through_the_batched_module(tmp_path: Path, monkeypatch:
     assert seen["kwargs"]["next_role"] == "r1"
     assert seen["kwargs"]["batch_prompts"] == 5
     assert len(seen["args"][1]) == 4  # all restart states handed over at once
-
-
-def test_the_flag_does_not_disturb_the_rest_of_the_row(tmp_path: Path) -> None:
-    legacy = tmp_path / "legacy.jsonl"
-    batched = tmp_path / "batched.jsonl"
-    _run_cli(legacy)
-    _run_cli(batched, "--batched")
-
-    legacy_rows = list(read_buckets_jsonl(legacy))
-    batched_rows = list(read_buckets_jsonl(batched))
-    for before, after in zip(legacy_rows, batched_rows):
-        meta = dict(after["meta"])
-        meta.pop("seed_scheme")
-        stripped = dict(after)
-        stripped["meta"] = meta
-        assert stripped == before
 
 
 def test_meta_json_still_reaches_every_bucket_under_the_flag(tmp_path: Path) -> None:
@@ -1086,7 +970,7 @@ def test_the_cell_driver_asks_for_batching_by_default(capsys: pytest.CaptureFixt
     assert all(" --batched" in line for line in commands)
 
 
-def test_the_cell_driver_can_be_told_to_run_the_sequential_path(capsys: pytest.CaptureFixture) -> None:
+def test_the_cell_driver_can_be_told_to_go_one_bucket_at_a_time(capsys: pytest.CaptureFixture) -> None:
     commands = _e1_commands(capsys, "--no-batched")
     assert len(commands) == 60
     assert not any("--batched" in line for line in commands)

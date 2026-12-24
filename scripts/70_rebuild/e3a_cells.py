@@ -23,12 +23,11 @@ contributing nothing, so the pair separates "this role said nothing" from "this
 role is not there at all". `deleted` was the first name of the second directory
 and is read as a legacy alias by the aggregation, which never writes it.
 
-Measured position: reasoner, with the actor recorded as the downstream role,
-which is the position the analysis plan fixes for E3a.
+Measured position: reasoner, with the actor recorded as the downstream role.
 
 Decision points come from `MATH500`, in the order the suite file holds them,
 so the 150 points of a cell are its first 150 questions. That is the set the
-paper (arXiv:2603.06859v3, Appendix B.6 and Table 9) reads E3a off.
+paper (arXiv:2603.06859, Appendix B.6 and Table 9) reads E3a off.
 `--split MATHPOOL` selects the screened question pool instead.
 
 Examples:
@@ -38,7 +37,7 @@ Examples:
 
     # Run one cell.
     python scripts/70_rebuild/e3a_cells.py --model_root /models \\
-        --results_root /abs/path/20_data/results --only empty
+        --results_root /abs/path/results --only empty
 """
 
 from __future__ import annotations
@@ -78,14 +77,14 @@ WORKFLOW = "a3"
 MODEL = "4b"
 FORMS = ("empty", "placeholder")
 
-# The null action itself, per form (analysis plan revision 15): the empty string
+# The null action itself, per form: the empty string
 # is dropped by the context assembly, so the role vanishes from the downstream
 # prompts (the leave-one-agent-out counterfactual); the placeholder keeps the role
 # present with a fixed message that contributes nothing.
 NULL_TEXTS = {"empty": "", "placeholder": "No message."}
 
 DEFAULT_MODELS = "4b=Qwen3-4B-Instruct-2507"
-DEFAULT_RESULTS_ROOT = "20_data/results"
+DEFAULT_RESULTS_ROOT = "results"
 DEFAULT_ANALYSIS_YAML = "configs/analysis.yaml"
 DEFAULT_SPLIT = "MATH500"
 DEFAULT_ALTERNATIVES = 4
@@ -94,8 +93,8 @@ DEFAULT_LIMIT = 150
 DEFAULT_SEED = 0
 DEFAULT_TIMEOUT_H = 6.0
 
-# Every role reads its transitive ancestors and nothing else (the results
-# layout, revision 2). The value is stamped on the buckets so the tree records it.
+# Every role reads its transitive ancestors and nothing else. The value is stamped
+# on the buckets so the tree records it.
 CONTEXT_SCOPE = "ancestors"
 
 
@@ -134,7 +133,7 @@ def build_meta(
     split: str,
     sampling: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Build the meta block the results layout requires on every bucket.
+    """Build the meta block every bucket carries.
 
     `n_alternatives` counts the sampled alternatives only. The null arm is the
     thing they are compared against, not one of them; the run itself records it
@@ -356,7 +355,7 @@ def run_cells(cells: Sequence[Cell], *, timeout_s: float, overwrite: bool) -> Li
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python scripts/70_rebuild/e3a_cells.py",
-        description="Emit or run the E3a bucket-generation cells of the rebuild study.",
+        description="Emit or run the E3a bucket-generation cells (Section 4 of the paper).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

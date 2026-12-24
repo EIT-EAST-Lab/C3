@@ -1,7 +1,9 @@
-"""CodeEnv reward (scaffold).
+"""CodeEnv reward: the share of a problem's unit tests a program passes.
 
-Phase 4a provides a placeholder implementation. A safe, sandboxed executor
-and real unit-test judging will be added in a later phase.
+`executor` runs the program and its tests in a separate process with CPU-time and
+memory limits. That is not a security boundary: the program can do what the user
+running it can do, so score programs from a model in a container, as a user without
+credentials.
 """
 
 from .reward import score_code

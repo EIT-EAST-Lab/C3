@@ -3,7 +3,7 @@
 This document records the **intentional** differences between:
 
 - **Upstream base:** OpenRLHF `openrlhf/` at commit  
-  `f372a2d41e26c3c47a0f6653fb94c31f5c257942` (describe: `v0.9.0-3-gf372a2d`)
+  `f372a2d41e26c3c47a0f6653fb94c31f5c257942` (describe: `v0.9.0-3-gf372a2d4`)
 - **This repo:** `openrlhf/`
 
 Primary goals of this log:
@@ -41,23 +41,41 @@ environment hints).
 **Primary touchpoint:**  
 - `openrlhf/utils/run_metadata.py` (new)
 
+### 4) Numerics and defaults of the training step
+- `openrlhf/models/actor.py` and `openrlhf/models/utils.py`: the log-probabilities are computed in
+  the dtype of the model (bf16 in the paper's runs). Upstream casts the logits to float32 first, which
+  copies the whole logits tensor and runs out of memory on long sequences.
+- `openrlhf/cli/train_ppo_ray_tooling.py`: `--vllm_generate_batch_size`, the number of problems one
+  training iteration samples, defaults to 32. Upstream leaves it unset and falls back to
+  `--rollout_batch_size`. The recipes of the paper set it explicitly.
+- `openrlhf/datasets/prompts_dataset.py`: a missing label column gives an empty label instead of an
+  error, because the code task is scored by unit tests. On the math task a problem without a reference
+  answer still stops the run, in the rollout generator.
+- `openrlhf/utils/deepspeed/deepspeed.py` and `deepspeed_utils.py`: `OPENRLHF_TORCH_ADAM=1` takes
+  torch's AdamW instead of DeepSpeed's compiled one, for machines without a CUDA toolchain, and
+  gradients are prescaled in place.
+- `openrlhf/trainer/ray/logprob_chunking.py` (new): `--logprob_micro_batch_size` splits the
+  log-probability forward of the experience phase into row chunks. It returns the same numbers and
+  lowers the peak memory; 0, the default, leaves the forward whole.
+
 ---
 
 ## B) File-level diff summary (relative to upstream `openrlhf/`)
 
 Counts (within `openrlhf/`):
-- **Added:** 4 files
-- **Modified:** 23 files
+- **Added:** 5 files
+- **Modified:** 24 files
 - **Removed (not vendored):** 20 files
 
 > These counts and lists compare **non-blank, non-provenance lines**. 39 of the
-> 44 vendored `.py` files start with the three-line C3 provenance comment
-> (`# Derived from OpenRLHF ...`, `# Modified by the C3 authors ...`,
-> `# See docs/40_upstream.md ...`), and adding it also moved the blank line next
-> to it in a few files, so a raw byte comparison against upstream marks all 39 as
-> modified and does not reproduce the numbers above. The regeneration script
-> below skips both kinds of line before hashing; the counts here were last
-> regenerated with it against upstream at the pinned commit.
+> 45 vendored `.py` files carry the three-line C3 provenance comment
+> (`# Derived from OpenRLHF ...`, then `# Modified by the C3 authors ...` or, on
+> the 11 files that are otherwise identical to upstream, `# Vendored without other
+> changes`, then `# See docs/40_upstream.md ...`), and adding it also moved the
+> blank line next to it in a few files, so a raw byte comparison against upstream
+> marks all 39 as modified and does not reproduce the numbers above. The
+> regeneration script below skips both kinds of line before hashing; the counts
+> here were last regenerated with it against upstream at the pinned commit.
 >
 > These lists are reproducible. See the "How to regenerate this summary" section below.
 
@@ -71,6 +89,9 @@ Counts (within `openrlhf/`):
 
 - `openrlhf/trainer/ppo_utils/dynamic_filtering.py`  
   Dynamic filtering support extracted/extended for the C3 pipeline.
+
+- `openrlhf/trainer/ray/logprob_chunking.py`
+  Row chunking for the log-probability forwards of the experience phase.
 
 - `openrlhf/utils/run_metadata.py`  
   Reproducibility helpers to initialize/write run artifacts and metadata.
@@ -94,7 +115,7 @@ Counts (within `openrlhf/`):
 - `openrlhf/models/ring_attn_utils.py`  
   Upstream imports `flash_attn.bert_padding` and `flash_attn.utils.distributed` at module level,
   which makes flash-attn a hard requirement of `import openrlhf.models` and therefore of the
-  training CLI, the evaluation sweep and `scripts/30_smoke/smoke.sh --tier gpu`. flash-attn ships
+  training CLI and `scripts/30_smoke/smoke.sh --tier gpu`. flash-attn ships
   no wheels (it builds from source against a CUDA toolchain), so it cannot be pinned in the lock
   files that CPU users install. The two imports are wrapped in a `try`/`except ImportError` that
   binds the same five names (`index_first_axis`, `pad_input`, `rearrange`, `unpad_input`,
@@ -123,6 +144,7 @@ Counts (within `openrlhf/`):
 - `openrlhf/trainer/ray/vllm_engine_async.py`
 - `openrlhf/trainer/ray/vllm_worker_wrap.py`
 - `openrlhf/utils/deepspeed/deepspeed.py`
+- `openrlhf/utils/deepspeed/deepspeed_utils.py`
 - `openrlhf/utils/distributed_sampler.py`
 - `openrlhf/utils/logging_utils.py`
 - `openrlhf/utils/remote_rm_utils.py`
@@ -185,13 +207,14 @@ import hashlib
 c3 = Path("openrlhf")
 up = Path("<path-to-OpenRLHF>/openrlhf")
 
-# 39 of the 44 vendored files start with the three-line C3 provenance comment,
+# 39 of the 45 vendored files start with the three-line C3 provenance comment,
 # and adding it also moved the blank line next to it in a few files. Hash the
 # non-blank, non-provenance lines, or every one of those files reports as
 # modified.
 PROVENANCE = (
     b"# Derived from OpenRLHF",
     b"# Modified by the C3 authors",
+    b"# Vendored without other changes",
     b"# See docs/40_upstream.md",
 )
 

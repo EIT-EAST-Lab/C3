@@ -1140,7 +1140,7 @@ class RemoteExperienceMaker(ABC):
     def _compute_marl_advantages_and_returns(self, experiences: List[Experience]) -> List[Experience]:
         from c3.baselines.magrpo import compute_magrpo
         from c3.baselines.mappo import compute_mappo_step_gae
-        from c3.baselines.utils import group_mean_std
+        from c3.baselines.utils import c3_norm_group_ids, group_mean_std
 
         args = self.args
         marl_alg = _canon_marl(getattr(args, "marl_algorithm", "auto"))
@@ -1165,6 +1165,9 @@ class RemoteExperienceMaker(ABC):
         exp_sizes: List[int] = []
         token_rewards_list: List[torch.Tensor] = []
         adv_group_ids_list: List[torch.Tensor] = []
+        # Question id per row: the group C3's credit is standardized within under
+        # --c3_adv_norm_scope question (the same group MAGRPO's joint_action uses).
+        c3_qids_list: List[torch.Tensor] = []
 
         # MAGRPO caches
         magrpo_group_ids_list: List[torch.Tensor] = []
@@ -1185,7 +1188,7 @@ class RemoteExperienceMaker(ABC):
 
         magrpo_adv_unit = str(getattr(args, "magrpo_adv_unit", "joint_action") or "joint_action").lower().strip()
         if magrpo_adv_unit not in {"joint_action", "per_role"}:
-            magrpo_adv_unit = "joint_action"
+            raise ValueError(f"unknown magrpo_adv_unit {magrpo_adv_unit!r}: joint_action or per_role")
 
         def _mappo_episode_step(
             info: Dict[str, Any],
@@ -1299,6 +1302,7 @@ class RemoteExperienceMaker(ABC):
 
             token_rewards_list.append(tok_r)
             adv_group_ids_list.append(adv_gid.to(tok_r.device))
+            c3_qids_list.append(qids.to(tok_r.device).to(torch.long))
 
             if marl_alg == "magrpo":
                 magrpo_group_ids_list.append(magrpo_gid.to(tok_r.device))
@@ -1376,10 +1380,14 @@ class RemoteExperienceMaker(ABC):
         c3_diag = None
         c3_credit_tag = None
         if marl_alg == "c3":
-            adv_gid_all = torch.cat(adv_group_ids_list, dim=0).to(torch.long)
+            norm_gid_all = c3_norm_group_ids(
+                getattr(args, "c3_adv_norm_scope", None),
+                question_ids=torch.cat(c3_qids_list, dim=0),
+                sibling_group_ids=torch.cat(adv_group_ids_list, dim=0),
+            )
             c3_credit_slices, c3_diag, c3_credit_tag = self._compute_c3_credit(
                 experiences=experiences,
-                adv_group_ids_all=adv_gid_all,
+                norm_group_ids_all=norm_gid_all,
                 token_rewards_list=token_rewards_list,
                 normalize_adv=normalize_adv,
             )
@@ -1607,30 +1615,23 @@ class RemoteExperienceMaker(ABC):
                 info["mappo_step_return"] = ret_step.detach().to("cpu")
 
             elif marl_alg == "c3":
-                if c3_credit_slices is not None and i < len(c3_credit_slices):
-                    credit = c3_credit_slices[i].to(tok_r.device).view(-1).float()
-                    exp.advantages = (credit.unsqueeze(1) * am).detach()
-                    info["c3_credit_scalar"] = credit.detach().cpu()
+                credit = c3_credit_slices[i].to(tok_r.device).view(-1).float()
+                exp.advantages = (credit.unsqueeze(1) * am).detach()
+                info["c3_credit_scalar"] = credit.detach().cpu()
 
-                    if exp.values is not None and not (isinstance(exp.values, list) and exp.values and exp.values[0] is None):
-                        _, ret = self.get_advantages_and_returns(exp.values, tok_r, exp.action_mask, gamma, lambd)
-                        exp.returns = ret.detach()
-                    else:
-                        exp.returns = (tok_r * am).detach()
-
-                    info["c3_credit"] = [c3_credit_tag or "c3"] * B
-                    if isinstance(c3_diag, dict) and c3_diag:
-                        for k, v in c3_diag.items():
-                            try:
-                                info[k] = torch.full((B,), float(v))
-                            except Exception:
-                                pass
+                if exp.values is not None and not (isinstance(exp.values, list) and exp.values and exp.values[0] is None):
+                    _, ret = self.get_advantages_and_returns(exp.values, tok_r, exp.action_mask, gamma, lambd)
+                    exp.returns = ret.detach()
                 else:
-                    scalar_ret = tok_r.sum(dim=1)
-                    exp.advantages = (scalar_ret.unsqueeze(1) * 0.0 * am).detach()
                     exp.returns = (tok_r * am).detach()
-                    info["c3_credit"] = ["fallback"] * B
-                    info["c3_credit_scalar"] = scalar_ret.detach().cpu()
+
+                info["c3_credit"] = [c3_credit_tag or "c3"] * B
+                if isinstance(c3_diag, dict) and c3_diag:
+                    for k, v in c3_diag.items():
+                        try:
+                            info[k] = torch.full((B,), float(v))
+                        except Exception:
+                            pass
             else:
                 raise RuntimeError(f"Unknown marl_algorithm={marl_alg!r}")
 
@@ -1653,7 +1654,7 @@ class RemoteExperienceMaker(ABC):
         self,
         *,
         experiences: List[Experience],
-        adv_group_ids_all: torch.Tensor,
+        norm_group_ids_all: torch.Tensor,
         token_rewards_list: List[torch.Tensor],
         normalize_adv: bool,
     ):
@@ -1667,7 +1668,7 @@ class RemoteExperienceMaker(ABC):
         from c3.credit.materialize import materialize_c3_tree_groups
         from c3.credit.registry import build_credit_cfg_from_args, build_credit_provider
         from c3.task.config import load_task
-        from c3.baselines.utils import group_mean_std
+        from c3.baselines.utils import standardize_within_groups
 
         task_path = getattr(args, "c3_task", None)
         task_spec = getattr(self, "_c3_task_spec_cache", None)
@@ -1760,8 +1761,7 @@ class RemoteExperienceMaker(ABC):
 
         if normalize_adv:
             all_scalar = torch.cat(per_exp_scalar, dim=0).float()
-            m2, s2 = group_mean_std(all_scalar, adv_group_ids_all.to(all_scalar.device))
-            all_scalar = (all_scalar - m2) / s2.clamp_min(1e-8)
+            all_scalar = standardize_within_groups(all_scalar, norm_group_ids_all.to(all_scalar.device))
             per_exp_scalar = list(all_scalar.split([tr.shape[0] for tr in token_rewards_list]))
 
         if isinstance(tree_diag, dict) and isinstance(diag, dict):

@@ -1858,7 +1858,7 @@ class PPOTrainer(BasePPOTrainer):
             "critic_preamble_path": str(getattr(args, "critic_preamble_path", "") or ""),
             "parents": self._c3_parents,
             "disable_ckpt_during_train": False,
-            "max_grad_norm": float(getattr(args, "max_grad_norm", 1) or 1),
+            "max_grad_norm": float(getattr(args, "max_norm", 1.0) or 1.0),
         }
 
         q_steps = int(self.critic_train_steps_per_iter)

@@ -2,11 +2,10 @@
 """Command line aggregation for E3a, the ablation bias map.
 
     python -m c3.analysis.rebuild.aggregate_e3a \
-        --results 20_data/results/E3a --manifest results/manifest.json \
-        --out 20_data/results/E3a/summary.json [--extractor math]
+        --results results/E3a --manifest configs/results_keys_v3.json \
+        --out results/E3a/summary.json [--extractor math]
 
-Directory layout, from the results layout section 2 as revised on 2026-09-15
-(revision 3):
+Directory layout:
 
     E3a/<workflow>/<model>/empty/buckets.jsonl
     E3a/<workflow>/<model>/placeholder/buckets.jsonl
@@ -15,11 +14,10 @@ Directory layout, from the results layout section 2 as revised on 2026-09-15
 name the first version of the layout used for the same arm; it is accepted as
 a legacy alias, with one line on stderr when it is what was found.
 
-The empty arm is the reported one (the frozen analysis plan, note of 2026-09-13:
-the empty message is the main reading and the placeholder message is reported only
-as a paired difference), so every key but `E3a.null_forms.paired_p` comes from
-it. A missing second arm drops that one key and says so on stderr; it is not
-written as null.
+The empty arm is the reported one (the empty message is the main reading and the
+placeholder message is reported only as a paired difference), so every key but
+`E3a.null_forms.paired_p` comes from it. A missing second arm drops that one key
+and says so on stderr; it is not written as null.
 
 The answer extractor is `--extractor math`, the repository's own math parser
 followed by its expression normaliser (`influence.math_extractor`). `boxed` is
@@ -28,8 +26,7 @@ it reads only a balanced \boxed{...} and on the real buckets it finds nothing on
 about half the downstream outputs.
 
 This script does not touch `manifest.json`. It reads the key names from it,
-refuses any key the manifest does not have, and never writes a verdict key:
-filling a verdict is the maintainers' action.
+refuses any key the manifest does not have, and never writes a verdict key.
 """
 
 from __future__ import annotations
@@ -63,8 +60,8 @@ DEFAULT_EXTRACTOR = "math"
 
 BUCKETS = "buckets.jsonl"
 
-#: The second arm's directory name, and the name the first revision of the
-#: results layout used for it. The alias is read, never written.
+#: The second arm's directory name, and the name an earlier layout used for it.
+#: The alias is read, never written.
 NULL_ARM_DIR = "placeholder"
 NULL_ARM_DIR_LEGACY = "deleted"
 
@@ -96,10 +93,9 @@ def find_arm(results: str, arm: str) -> Optional[str]:
 def find_null_arm(results: str, *, stream=None) -> Optional[str]:
     """Locate the second arm: `placeholder`, else its legacy name `deleted`.
 
-    The results layout revision of 2026-09-15 renamed the arm, and the cell driver has
-    written `placeholder` since. Bucket trees produced before that carry the old
-    name, so it is still read; finding one says so on stderr, because a summary
-    built off a legacy tree is worth noticing.
+    The cell driver writes `placeholder`. Bucket trees produced before the arm was
+    renamed carry the old name, so it is still read; finding one says so on stderr,
+    because a summary built off a legacy tree is worth noticing.
     """
     stream = sys.stderr if stream is None else stream
     path = find_arm(results, NULL_ARM_DIR)

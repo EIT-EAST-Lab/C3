@@ -1,14 +1,14 @@
 """c3.analysis.replay
 
-Counterfactual replay for C3 analysis (Credit / Influence).
+Counterfactual replay: the runner, its records and its engine adapters.
 
 A bucket = (restart context) + (candidate actions for target role) + (rollout returns).
-Designed to be JSONL-friendly and schema-stable across experiments.
+Designed to be JSONL-friendly and schema-stable across experiments. The generation
+itself, seeds included, is in `c3.analysis.replay_batched`.
 """
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import json
 import os
@@ -114,8 +114,7 @@ def _resolve_task_yaml(task: str) -> str:
     if p.suffix in {".yaml", ".yml"} and p.exists():
         return str(p)
 
-    here = Path(__file__).resolve()
-    tasks_dir = here.parents[1] / "configs" / "tasks"
+    tasks_dir = Path(__file__).resolve().parents[2] / "configs" / "tasks"
     for ext in ("yaml", "yml"):
         cand = tasks_dir / f"{task}.{ext}"
         if cand.exists():
@@ -145,11 +144,6 @@ def _ensure_tokenizer_padding(tokenizer: Any) -> Any:
     except Exception:
         pass
     return tokenizer
-
-
-def _sha1_u32(text: str) -> int:
-    """Deterministic small salt derived from text (first 32 bits of sha1)."""
-    return int(hashlib.sha1(text.encode("utf-8")).hexdigest()[:8], 16)
 
 
 def _unique_extend(dst: list[str], seen: set[str], items: Sequence[str], limit: int) -> None:
@@ -495,8 +489,6 @@ class Evaluator(Protocol):
 class ReplayRunner:
     """Counterfactual replay runner."""
 
-    _SEED_MOD: int = 2_147_483_647  # prime-ish, fits int32
-
     def __init__(
         self,
         *,
@@ -758,11 +750,6 @@ class ReplayRunner:
     def sample_action(self, prompt: str, decoding: Mapping[str, Any], n: int = 1) -> list[str]:
         return self._policy_call(prompt, n, decoding)
 
-    def _decoding_with_seed(self, base: Mapping[str, Any], seed: int) -> dict[str, Any]:
-        d = dict(base)
-        d["seed"] = int(seed) % self._SEED_MOD
-        return d
-
     def run_bucket(
         self,
         restart_state: RestartState,
@@ -771,6 +758,10 @@ class ReplayRunner:
         reuse: CandidateReuse | None = None,
     ) -> Bucket:
         """Build one bucket for a fixed restart state.
+
+        This is `run_buckets_batched` with a single state, so a bucket asks for the
+        same generations under the same seeds whether it is built here or inside a
+        batched cell.
 
         `reuse`, when given, replaces the sampling of alternatives: the texts of
         this decision point are taken from the source in the recorded j order
@@ -781,154 +772,17 @@ class ReplayRunner:
         falling back to sampling, because a bucket sampled here would put a
         different action at j and quietly corrupt the paired difference.
         """
-        self._validate_cfg(restart_state, cfg)
-        ctx_hash = self.build_context_hash(restart_state, cfg.target_role)
+        from c3.analysis.replay_batched import run_buckets_batched
 
-        target_prompt = self.prompt_renderer.render_role_prompt(
-            question=restart_state.question,
-            roles_topo=restart_state.roles_topo,
-            role_outputs=restart_state.role_outputs_prefix,
+        return run_buckets_batched(
+            self,
+            [restart_state],
+            cfg,
             target_role=cfg.target_role,
-            meta=restart_state.meta,
-        )
-
-        # Base decoding (reproducible); per-attempt jitter avoids pathological resampling loops.
-        decoding_base = dict(cfg.decoding)
-        base_seed = decoding_base.get("seed", None)
-        if base_seed is None:
-            base_seed = int(self.runner_meta.get("seed") or 0)
-            decoding_base["seed"] = base_seed
-        else:
-            base_seed = int(base_seed)
-
-        bucket_salt = _sha1_u32(f"{ctx_hash}:{cfg.target_role}")
-
-        def dec_at(k: int) -> dict[str, Any]:
-            return self._decoding_with_seed(decoding_base, base_seed + bucket_salt + int(k))
-
-        credit_n_req = max(0, int(cfg.num_candidates))
-        extra_n_req = max(0, int(cfg.num_extra_v_samples))
-        total_req = max(0, credit_n_req + extra_n_req)
-
-        forced = list(forced_actions or [])
-        candidates: list[str] = []
-        seen: set[str] = set()
-
-        if reuse is not None:
-            if forced:
-                raise CandidateReuseError(
-                    "reused alternatives already fix what sits at every j, so they cannot be combined with "
-                    "a forced action, which claims j=0. The null arm of E3a is sampled, not reused."
-                )
-            candidates = reuse.texts_for(restart_state.question_id, ctx_hash, total_req=total_req)
-        else:
-            _unique_extend(candidates, seen, forced, total_req if total_req > 0 else (len(forced) + 1))
-
-            if cfg.include_real_as_j0 and total_req > 0 and not candidates:
-                _unique_extend(candidates, seen, self.sample_action(target_prompt, dec_at(0), n=1), total_req)
-
-            if total_req > len(candidates):
-                attempts = 0
-                max_attempts = min(30, max(5, 2 * total_req))  # hard bound; don't burn GPU
-                while len(candidates) < total_req and attempts < max_attempts:
-                    need = total_req - len(candidates)
-                    batch = self.sample_action(target_prompt, dec_at(1 + attempts), n=need)
-                    _unique_extend(candidates, seen, batch, total_req)
-                    attempts += 1
-
-            candidates = candidates[:total_req] if total_req > 0 else []
-
-        credit_n = min(credit_n_req, len(candidates))
-        extra_n = max(0, len(candidates) - credit_n)
-
-        role_index = {r: i for i, r in enumerate(restart_state.roles_topo)}
-        t_idx = role_index[cfg.target_role]
-        roles_after = list(restart_state.roles_topo[t_idx + 1 :])
-
-        cand_results: list[CandidateResult] = []
-        batched_next = (
-            bool(cfg.record_next_teammate)
-            and cfg.next_role is not None
-            and roles_after == [cfg.next_role]
-        )
-
-        for a_text in candidates:
-            returns: list[float] = []
-            next_actions: list[str] = []
-
-            base_out = dict(restart_state.role_outputs_prefix)
-            base_out[cfg.target_role] = a_text
-
-            if batched_next:
-                next_prompt = self.prompt_renderer.render_role_prompt(
-                    question=restart_state.question,
-                    roles_topo=restart_state.roles_topo,
-                    role_outputs=base_out,
-                    target_role=cfg.next_role,  # type: ignore[arg-type]
-                    meta=restart_state.meta,
-                )
-                ys = self.sample_action(next_prompt, decoding_base, n=cfg.num_completions_per_candidate)
-                for y in ys:
-                    role_outputs = dict(base_out)
-                    role_outputs[cfg.next_role] = y  # type: ignore[index]
-                    r = float(self.evaluator.evaluate(restart=restart_state, role_outputs=role_outputs, meta=self.runner_meta))
-                    returns.append(r)
-                    next_actions.append(y)
-            else:
-                for _ in range(cfg.num_completions_per_candidate):
-                    role_outputs = dict(base_out)
-                    captured_next: str | None = None
-
-                    for role in roles_after:
-                        p = self.prompt_renderer.render_role_prompt(
-                            question=restart_state.question,
-                            roles_topo=restart_state.roles_topo,
-                            role_outputs=role_outputs,
-                            target_role=role,
-                            meta=restart_state.meta,
-                        )
-                        y_list = self.sample_action(p, decoding_base, n=1)
-                        y = y_list[0] if y_list else ""
-                        role_outputs[role] = y
-                        if cfg.record_next_teammate and cfg.next_role == role and captured_next is None:
-                            captured_next = y
-
-                    r = float(self.evaluator.evaluate(restart=restart_state, role_outputs=role_outputs, meta=self.runner_meta))
-                    returns.append(r)
-                    if captured_next is not None:
-                        next_actions.append(captured_next)
-
-            cand_results.append(CandidateResult(action_text=a_text, returns=returns, next_actions=next_actions))
-
-        meta = dict(self.runner_meta)
-        meta.update(
-            {
-                "task_spec": self._safe_task_id(),
-                "decoding": dict(decoding_base),
-                "seed": decoding_base.get("seed"),
-                "record_next_teammate": cfg.record_next_teammate,
-                "next_role": cfg.next_role,
-                "include_real_as_j0": cfg.include_real_as_j0,
-                "real_j": 0 if (cfg.include_real_as_j0 and candidates) else None,
-                "credit_n": credit_n,
-                "v_extra_start": credit_n,
-                "v_extra_n": extra_n,
-                "candidate_total_req": total_req,
-                "candidate_total_got": len(candidates),
-            }
-        )
-        if meta.get("real_j") is None:
-            meta.pop("real_j", None)
-        if reuse is not None:
-            meta.update(reuse_meta(reuse, len(candidates)))
-
-        return Bucket(
-            ctx_hash=ctx_hash,
-            restart=restart_state,
-            candidates=cand_results,
-            meta=meta,
-            target_role=cfg.target_role,
-        )
+            next_role=cfg.next_role,
+            forced_actions=forced_actions,
+            reuse=reuse,
+        )[0]
 
     # -------------------------
     # Validation / bookkeeping
@@ -1326,7 +1180,7 @@ class _VLLMPolicy:
         max_model_len = _env_int("C3_VLLM_MAX_MODEL_LEN", 8192)
         gpu_mem_util = _env_float("C3_VLLM_GPU_MEMORY_UTILIZATION", 0.75)
         max_num_seqs = _env_int("C3_VLLM_MAX_NUM_SEQS", 32)
-        # swap_space was dropped here on 2026-09-15: vLLM 0.28's EngineArgs rejects it
+        # No swap_space: vLLM 0.28's EngineArgs rejects it
         # (the V1 engine has no CPU swap), and LLM(**kwargs) forwards every key.
         enforce_eager = _env_bool("C3_VLLM_ENFORCE_EAGER", False)
         disable_log_stats = _env_bool("C3_VLLM_DISABLE_LOG_STATS", True)
@@ -1389,8 +1243,8 @@ class _VLLMPolicy:
         """All prompts in one engine call, one SamplingParams per prompt.
 
         The decoding fields are read exactly as sample() reads them (keep the two
-        in sync); only the seed is per prompt, so that a batched replay stays as
-        reproducible as a sequential one.
+        in sync); only the seed is per prompt, so that every replay is its own draw
+        and the call can still be reproduced.
         """
         SamplingParams = self.SamplingParams
 

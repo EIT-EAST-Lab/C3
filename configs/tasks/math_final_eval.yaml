@@ -1,14 +1,14 @@
-# ===== Task: math_final_eval (the evaluation of record, run after training) =====
+# ===== Task: math_final_eval (the final evaluation, run after training) =====
 #
 # Evaluation only. The training block is the one in math.yaml, so the model is
 # measured on the same task definition it was trained under, and this file
-# differs from the main task in one place: the evaluation suites.
+# differs from math.yaml in one place: the evaluation suites.
 #
-# Seven suites, none of them capped: the five main-table suites (MATH500,
-# Minerva-Math, AMC23, AIME24, AIME25) and the two saturation controls
-# (GSM8K-test, CMATH-test). AIME24 and AIME25 are two files here and one
-# 60-problem suite in the report; the merge happens in the evaluation record,
-# not in the data.
+# Seven suites, none of them capped: the five of math.yaml (MATH500,
+# Minerva-Math, AMC23, AIME24, AIME25) and two more (GSM8K-test, CMATH-test).
+# Table 7 merges AIME24 and AIME25 into one 60-problem suite; the merge happens
+# in the evaluation record, not in the data. Table 2 reads MATH500, AIME25,
+# CMATH-test and GSM8K-test.
 #
 # The number of samples per problem is not in this file. It is per suite, and
 # one evaluation run has one sample count, so the driver
@@ -16,9 +16,8 @@
 # count and writes a generated task file per group. See
 # docs/32_evaluation_protocol.md.
 #
-# configs/tasks/math.yaml carries the five main-table suites for the evaluation
-# that runs during training; this file is the one that produces the numbers of
-# the main table.
+# configs/tasks/math.yaml carries the suites of the evaluation that runs during
+# training; this file is the one the tables of trained models are read off.
 
 experiment_name: "c3_math_final_eval"
 
@@ -39,7 +38,7 @@ environment:
       weight: 1.0
       limit: null
 
-  # Evaluation: the five main-table suites and the two saturation controls, whole.
+  # Evaluation: the seven suites, whole.
   eval_suites:
     - name: "MATH500"
       path: "data/MATH500/test.jsonl"

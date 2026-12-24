@@ -18,21 +18,18 @@ Use this checklist when changing protocol, data loading, credit assignment, eval
 ## Algorithm and credit contracts
 
 - The paper-facing C3 path remains centered on `openrlhf/trainer/ppo_utils/experience_maker.py` plus `c3/credit/*`.
-- `c3/baselines/group_baseline.py` remains documented as a fallback path, not the primary implementation.
 - Changes to `marl_algorithm=auto` behavior are intentional and documented.
 - `pytest -q tests/mechanism/test_credit_mechanism.py` passes (LOO and full-mean advantages match the hand-derived values on the paper's fanout).
 
 ## Evaluation and aggregation contracts
 
 - `MathEnv` and `CodeEnv` reward entrypoints remain compatible with the rollout metadata contract.
-- `main_results.py` still aggregates by the expected benchmark names, which are
-  the main-table suites since the evaluation protocol of 2026-09-15:
-  - math: `MATH500`, `Minerva-Math`, `AMC23`, `AIME24`, `AIME25`
+- The evaluation suites keep their names, which the aggregations read:
+  - math: `MATH500`, `Minerva-Math`, `AMC23`, `AIME24`, `AIME25`, `GSM8K-test`, `CMATH-test`
   - code: `MBPP-test`, `MBPP+`
-  - math appendix, reported apart from the main table: `GSM8K-test`, `CMATH-test`
-  - the reported `AIME` column is `AIME24` and `AIME25` merged, the same entry
-    `scripts/70_rebuild/final_eval.py` writes
-- Analysis bucket metadata remains compatible with `c3/analysis/metrics.py` and `c3/reporting/analysis_results.py`.
+  - the `AIME` column of Table 7 is `AIME24` and `AIME25` merged, the entry
+    `scripts/70_rebuild/final_eval.py` writes; Tables 2 and 8 report `AIME25`
+- Bucket metadata remains compatible with `c3/analysis/rebuild/`, which reads it.
 
 ## Tests and release gate
 

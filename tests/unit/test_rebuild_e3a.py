@@ -21,9 +21,8 @@ downstream prompt is byte for byte the prompt of a team where the role never
 spoke. The tests assert that equality on the real renderer rather than assume
 it, since the whole justification of `--null_form deleted` rests on it.
 
-Fourth, that without the new flags nothing moves. `LEGACY_BUCKETS_SHA256` was
-taken from `build-buckets` on the fixture below with the code that had no
-injection flag, and is compared against the output of the current code.
+Fourth, that the two flags are off by default, and that `--null_form` without an
+injection writes nothing.
 
 Fifth, the cell driver `scripts/70_rebuild/e3a_cells.py`, through --dry-run.
 
@@ -51,12 +50,6 @@ from c3.analysis.buckets import read_buckets_jsonl, write_buckets_jsonl  # noqa:
 from c3.protocol.prompt_render import build_render_context  # noqa: E402
 
 
-# Output of `build-buckets` on the fixture below, taken with the code that had
-# no --inject_literal_candidate flag (2026-09-15). Adding the flag must
-# not move these bytes when the flag is absent.
-LEGACY_BUCKETS_SHA256 = "f2e77be137b4f5c65d91554f548f9bc942626e29ec4becbcb00ff59c8d50287e"
-
-
 # ---------------------------------------------------------------------------
 # Fakes
 # ---------------------------------------------------------------------------
@@ -69,9 +62,7 @@ def _digest(text: str) -> str:
 class _Policy:
     """Deterministic policy whose text is a hash of the prompt.
 
-    The text ignores the seed, so the sequential path and the batched path can
-    be compared byte for byte; they derive seeds differently on purpose. One
-    call returns n distinct texts, so nothing is lost to de-duplication.
+    One call returns n distinct texts, so nothing is lost to de-duplication.
     """
 
     def __init__(self) -> None:
@@ -186,7 +177,7 @@ def _make_runner(
         {"id": f"{tag}-q{i}", "input": f"question {i} of {tag}", "answer": "42"} for i in range(n_questions)
     ]
     return replay_mod.ReplayRunner(
-        task_spec=f"wp-r10-{tag}",
+        task_spec=f"e3a-{tag}",
         policy=policy,
         evaluator=_Evaluator(),
         prompt_renderer=_Renderer(),
@@ -262,7 +253,7 @@ def test_a_silent_sample_does_not_become_a_second_null_arm() -> None:
     assert bucket.meta["credit_n"] == 3
 
 
-def test_the_batched_path_also_refuses_a_duplicate_null_arm() -> None:
+def test_a_whole_cell_also_refuses_a_duplicate_null_arm() -> None:
     runner = _make_runner(_ClashingPolicy())
     buckets = batched_mod.run_buckets_batched(
         runner,
@@ -294,7 +285,7 @@ def test_the_injected_arm_is_replayed_like_any_other_alternative() -> None:
 # ---------------------------------------------------------------------------
 
 
-_FACTORY_MODULE = "c3_wp_r10_fake_runner_factory"
+_FACTORY_MODULE = "c3_test_null_arm_runner_factory"
 
 
 def _register_factory(builder: Callable[[], Any]) -> str:
@@ -493,22 +484,17 @@ def test_include_real_as_j0_still_works_without_an_injection() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_without_the_flag_the_output_is_the_one_the_old_code_wrote(tmp_path: Path) -> None:
-    out = tmp_path / "legacy.jsonl"
-    _run_cli(out)
-    rows = _rows(out)
-
-    assert len(rows) == 4
-    assert all("null_arm" not in row["meta"] for row in rows)
-    assert all("null_form" not in row["meta"] for row in rows)
-    assert hashlib.sha256(out.read_bytes()).hexdigest() == LEGACY_BUCKETS_SHA256
-
-
 def test_null_form_alone_writes_nothing(tmp_path: Path) -> None:
     """The form is a label on an injection; with no injection it is inert."""
-    out = tmp_path / "form_only.jsonl"
-    _run_cli(out, "--null_form", "deleted")
-    assert hashlib.sha256(out.read_bytes()).hexdigest() == LEGACY_BUCKETS_SHA256
+    plain = tmp_path / "plain.jsonl"
+    labelled = tmp_path / "form_only.jsonl"
+    _run_cli(plain)
+    _run_cli(labelled, "--null_form", "deleted")
+
+    rows = _rows(plain)
+    assert len(rows) == 4
+    assert all("null_arm" not in row["meta"] and "null_form" not in row["meta"] for row in rows)
+    assert labelled.read_bytes() == plain.read_bytes()
 
 
 def test_the_flags_are_off_by_default() -> None:
@@ -577,11 +563,11 @@ def test_an_unknown_form_is_refused() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. The batched path carries the injection too
+# 4. A whole cell carries the injection too
 # ---------------------------------------------------------------------------
 
 
-def test_the_batched_path_puts_the_injection_at_zero() -> None:
+def test_a_whole_cell_puts_the_injection_at_zero() -> None:
     runner = _make_runner(_Policy())
     states = _restart_states(runner)
     cfg = _make_cfg(num_candidates=4)
@@ -596,36 +582,25 @@ def test_the_batched_path_puts_the_injection_at_zero() -> None:
         assert bucket.meta["credit_n"] == 4
 
 
-def test_the_two_paths_agree_on_the_injected_bucket(tmp_path: Path) -> None:
-    """Seed independent policy, so the agreement can be byte for byte."""
+def test_an_injected_bucket_is_the_same_alone_and_inside_a_cell(tmp_path: Path) -> None:
     cfg = _make_cfg(num_candidates=4)
 
-    seq_runner = _make_runner(_Policy())
-    seq = [
-        seq_runner.run_bucket(state, cfg, forced_actions=[""]) for state in _restart_states(seq_runner)
-    ]
+    loop_runner = _make_runner(_Policy())
+    loop = [loop_runner.run_bucket(state, cfg, forced_actions=[""]) for state in _restart_states(loop_runner)]
 
-    bat_runner = _make_runner(_Policy())
-    bat = batched_mod.run_buckets_batched(
-        bat_runner,
-        _restart_states(bat_runner),
+    cell_runner = _make_runner(_Policy())
+    cell = batched_mod.run_buckets_batched(
+        cell_runner,
+        _restart_states(cell_runner),
         cfg,
         target_role="r0",
         next_role="r1",
         forced_actions=[""],
     )
-
-    seq_rows = _as_rows(seq, tmp_path / "sequential.jsonl")
-    bat_rows = _as_rows(bat, tmp_path / "batched.jsonl")
-    for before, after in zip(seq_rows, bat_rows):
-        stripped = dict(after)
-        meta = dict(after["meta"])
-        assert meta.pop("seed_scheme") == batched_mod.SEED_SCHEME
-        stripped["meta"] = meta
-        assert stripped == before
+    assert _as_rows(loop, tmp_path / "loop.jsonl") == _as_rows(cell, tmp_path / "cell.jsonl")
 
 
-def test_the_batched_path_is_unchanged_without_an_injection(tmp_path: Path) -> None:
+def test_no_forced_action_is_the_same_as_leaving_the_argument_out(tmp_path: Path) -> None:
     cfg = _make_cfg(num_candidates=3)
     runner_a = _make_runner(_Policy())
     plain = batched_mod.run_buckets_batched(
@@ -643,7 +618,7 @@ def test_the_batched_path_is_unchanged_without_an_injection(tmp_path: Path) -> N
     assert _as_rows(plain, tmp_path / "a.jsonl") == _as_rows(explicit_none, tmp_path / "b.jsonl")
 
 
-def test_the_batched_path_does_not_sample_a_real_action_over_the_injection() -> None:
+def test_no_real_action_is_sampled_over_the_injection() -> None:
     """include_real_as_j0 asks for a sample that the injection already filled."""
     runner = _make_runner(_Policy())
     states = _restart_states(runner)

@@ -1,4 +1,4 @@
-# ===== Task: math (main experiment: MATH-train + CMATH-train) =====
+# ===== Task: math (the long-generation run, Table 7: MATH-train + CMATH-train) =====
 experiment_name: "c3_math"
 
 environment:
@@ -17,8 +17,8 @@ environment:
       weight: 1.0
       limit: null
 
-  # Evaluation: the five main-table suites, which is what the evaluation that
-  # runs during training measures. The two saturation controls (GSM8K-test,
+  # Evaluation: the five suites the evaluation during training measures, AIME being
+  # two of them. The two saturation controls (GSM8K-test,
   # CMATH-test) are reported once, after training, and live in
   # configs/tasks/math_final_eval.yaml with the rest of the final protocol.
   eval_suites:

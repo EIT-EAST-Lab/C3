@@ -44,10 +44,9 @@ GSM8K-test (1,319 problems) and CMATH-test (1,098) are saturation controls in
 this run: Table 7 reports them beside the four suites, read the same way. A
 benchmark a model already solves can only show that nothing broke.
 
-OlympiadBench is not evaluated. Under the non-thinking decoding of the 4B policy
-its accuracy was 2, 4 and 8 percent at generation caps of 512, 2048 and 4096
-tokens, and nine tenths of its answers never reached a boxed expression. That
-measures formatting, not mathematics.
+OlympiadBench is not evaluated: in the start-accuracy probe most answers of the
+base model never reached a boxed expression, so its accuracy would measure
+formatting rather than mathematics.
 
 ## 2. Decoding
 
@@ -70,13 +69,10 @@ The sampling standard error of one evaluation is about
 
     sqrt( mean p (1 - p) / (N k) )
 
-with N the problems of the suite and p its accuracy. The requirement is that
-this noise stays under about 1.5 percentage points per training seed: the
-seed-to-seed standard deviation of MATH500 in the 5-seed run of the paper
-(Table 2) is at most 0.9 points, and an evaluation whose own noise is larger than that measures the
-sampler instead of the method.
-
-Putting the measured start accuracies into that expression:
+with N the problems of the suite and p its accuracy. We choose k so that this
+error is at most 1.7 percentage points on every suite, and 0.7 on MATH500. The
+start accuracy p of the base model comes from a probe on at most 100 problems of
+each suite:
 
 | Suite | N | p at the start | k = 1 | k = 4 | k = 16 | Chosen k |
 |---|---|---|---|---|---|---|
@@ -100,12 +96,6 @@ evaluated five times, under evaluation seeds 0 to 4; Table 7 reports the mean
 and standard deviation over those five evaluations. The training seed is the
 unit of replication of the 5-seed runs (section 7), not of this one.
 
-Before the training runs start, the frozen policy is evaluated twice under this
-protocol with two different sampling seeds. The difference between those two
-readings is the noise floor of the instrument. A suite whose floor is larger
-than twice the standard error in the table above is investigated before anything
-is trained.
-
 ## 4. One run has one k, so the suites are grouped
 
 The trainer evaluates the whole concatenated evaluation set with a single
@@ -118,15 +108,14 @@ group's suites and is otherwise
 [configs/tasks/math_final_eval.yaml](../configs/tasks/math_final_eval.yaml)
 unchanged, and runs one evaluation per group through the same path the
 start-accuracy probe uses:
-[scripts/50_eval/paper_main_results.sh](../scripts/50_eval/paper_main_results.sh)
-`one` in its direct mode. With the shipped sample counts that is two runs:
+[scripts/50_eval/paper_main_results.sh](../scripts/50_eval/paper_main_results.sh).
+With the shipped sample counts that is two runs:
 
     k = 4   MATH500, Minerva-Math, GSM8K-test, CMATH-test
     k = 16  AMC23, AIME24, AIME25
 
-A group at k = 1 would be decoded greedily; no suite of this protocol asks for
-one, and k = 1 remains a value the driver accepts rather than the reading of
-anything reported.
+A group at k = 1 is decoded greedily, which is how the 5-seed runs are read
+(section 7).
 
 ```bash
 # Print the two commands and stop. Needs neither a GPU nor a model.
@@ -160,7 +149,8 @@ suite:
 |---|---|
 | `accuracy` | avg@k: the mean over problems of the mean of their k rewards |
 | `k` | samples per problem of this suite |
-| `n_questions` | problems the run actually covered |
+| `n_questions`, `n_questions_in_file` | problems the run covered, and problems the suite's file holds |
+| `n_exact_match` | draws scored by exact match because the scorer could not read the answer (section 8) |
 | `boxed_rate` | see below |
 | `wilson95` | 95 percent Wilson interval over the draws |
 | `per_question` | the k rewards of every problem, in dump order |
@@ -177,23 +167,23 @@ boxed rate falls with it is losing to the generation cap, not to the problems.
 `wilson95` is binomial over problem times sample draws. The samples of one
 problem are correlated, so it is narrower than a cluster-aware interval whenever
 k is larger than one, and the record says so in `wilson95_basis`. It is a
-per-suite sanity band, not the interval any paper claim is made from: the claims
-are paired over the five training seeds.
+per-suite sanity band; the paired tests of the paper are over the training seeds
+of the 5-seed runs.
 
-The record also carries, per suite, the pass1 the trainer itself logged and
-whether it agrees with the accuracy computed here, so a change in the dump
-format shows up as a disagreement rather than as a quiet number.
+The record also carries, per suite, the pass1 the trainer itself logged. `ok` is
+false, and `problems` says why, when that number and the accuracy computed here
+differ, when a suite is missing or covers fewer problems than its file, or when a
+draw carries no reward.
 
 ## 6. Provenance
 
 The suites, the decoding, the sample counts and the noise arithmetic of section
-3 are fixed in the frozen analysis plan of the rebuild experiments, revision 18. The
-start accuracies in the table are the measurements of the start-accuracy probe,
+3 are the ones [scripts/70_rebuild/final_eval.py](../scripts/70_rebuild/final_eval.py)
+implements. The start accuracies in the table are the measurements of the
+start-accuracy probe,
 [scripts/70_rebuild/eval_probe.py](../scripts/70_rebuild/eval_probe.py), on the
-frozen policy. Data provenance for every file named here is in
-[30_data_sources.md](30_data_sources.md). Every suite named here is prepared by
-the default run: `--prepare_candidate_benchmarks` defaults to `1`, which is what
-changed when four of the candidates became evaluation suites of the long-generation run.
+base model before training. Every file named here is prepared by the default run,
+and its provenance is in [30_data_sources.md](30_data_sources.md).
 
 ## 7. The 5-seed runs (Tables 2, 8 and 10)
 
@@ -215,3 +205,27 @@ suites. The training seed is the unit of replication. The commands are in
 The evaluation that runs during training is a different thing: every 5 percent
 of the run in the 5-seed recipes and every 25 percent in the long-generation
 recipe, and it feeds the monitoring curve only.
+
+## 8. How an answer is scored
+
+The math evaluations and the training reward share one scorer, the `marft`
+backend of [c3/envs/math/reward.py](../c3/envs/math/reward.py), which reads the
+last message of the team. The message is first cleaned as
+[20_implementation_audit.md](20_implementation_audit.md) describes. Its answer is
+the text after the last line that starts with `####`; without such a line, the
+content of the last `\boxed{}`; then the text after a phrase such as
+`The answer is:`; then the last line.
+
+The answer is correct when one of these accepts it against the reference:
+
+1. The checker of MARFT
+   ([verify_utils.py](../c3/envs/math/backends/marft/verify_utils.py)): the two
+   agree once LaTeX, units and thousands separators are normalized, element by
+   element for a tuple. Numbers have a tolerance: a decimal is rounded before it
+   is compared with an integer reference, and any other value counts within 4
+   percent of the reference.
+2. math-verify, on the whole message.
+3. SymPy, when the difference of the two expressions simplifies to zero.
+
+When SymPy cannot read the answer, an exact match decides. Every method and every
+suite is scored by the same rules.

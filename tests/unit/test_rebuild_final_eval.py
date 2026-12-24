@@ -1,4 +1,4 @@
-"""Tests for the evaluation of record and the task file it reads.
+"""Tests for the final evaluation and the task file it reads.
 
 Three things are pinned here, and none of them needs a GPU, a model or the
 `datasets` package.
@@ -7,13 +7,13 @@ First, `scripts/70_rebuild/final_eval.py` splits the suites by their sample
 count, because one evaluation run has exactly one `--eval_n_samples_per_prompt`
 and the protocol asks for four different ones. The grouping, the greedy reading
 of the single-sample group, and the generated task file of each group are what
-actually gets run on the platform, so they are checked here.
+actually gets run, so they are checked here.
 
 Second, the arithmetic of the record: avg@k over problems rather than over
-draws, the boxed rate and its denominator, and the merge of AIME24 and AIME25
-into the 60-problem suite the main table reports. The merge is checked on parts
-of unequal size, where the mean over problems and the mean of the two suite
-accuracies differ, so the test can tell them apart.
+draws, the boxed rate and its denominator, the merge of AIME24 and AIME25 into
+the 60-problem suite Table 7 reports, and what keeps a record from being `ok`. The
+merge is checked on parts of unequal size, where the mean over problems and the
+mean of the two suite accuracies differ, so the test can tell them apart.
 
 Third, `configs/tasks/math_final_eval.yaml`: its suites, their manifest entries,
 and that the sample counts the driver ships cover exactly those suites.
@@ -51,7 +51,7 @@ EXPECTED_SUITES = [
     "CMATH-test",
 ]
 
-# The sample counts the noise arithmetic of the analysis plan fixed. The two saturation
+# The sample counts per suite. The two saturation
 # controls are read with the same estimator as everything else, at k = 4.
 EXPECTED_K = {
     "MATH500": 4,
@@ -311,13 +311,13 @@ def test_the_written_group_task_parses_and_carries_its_provenance(tmp_path: Path
 # ---------------------------------------------------------------------------
 
 
-def _reward_info(pred_method: str) -> str:
+def _reward_info(pred_method: str, **detail: Any) -> str:
     """The `reward_info_json` string the multi-agent dump carries, abbreviated."""
     return json.dumps(
         {
             "env": "MathEnv",
             "reward": 1.0,
-            "per_role": [{"role": "actor", "pred_method": pred_method, "pred_raw": "42"}],
+            "per_role": [{"role": "actor", "pred_method": pred_method, "pred_raw": "42", **detail}],
         },
         ensure_ascii=False,
     )
@@ -457,6 +457,17 @@ def test_the_reward_detail_is_read_whether_or_not_it_is_still_wrapped_in_a_list(
     assert final_eval.row_pred_method({"reward_info_json": detail}) == "boxed"
 
 
+def test_a_draw_scored_by_exact_match_is_counted() -> None:
+    fell_back = _reward_info("boxed", backend_used="simple", backend_fallback_reason="ImportError: timeout")
+    rows = [
+        _row("AMC23", 0, 0, 1.0),
+        _row("AMC23", 0, 1, 0.0, reward_info=fell_back),
+        _row("AMC23", 1, 0, 1.0, reward_info=_reward_info("boxed", backend_used="simple")),
+        _row("AMC23", 1, 1, 1.0),
+    ]
+    assert final_eval.summarize_dump(rows, k=2)["AMC23"]["n_exact_match"] == 1
+
+
 def test_a_row_with_no_reward_detail_at_all_has_no_extraction_method() -> None:
     assert final_eval.row_pred_method({}) is None
     assert final_eval.row_pred_method({"reward_info_json": None}) is None
@@ -553,7 +564,10 @@ def _write_group(group: final_eval.EvalGroup, rows: List[Dict[str, Any]]) -> Non
         handle.write(json.dumps({"kind": "eval_metrics", "global_step": 0, "metrics": metrics}) + "\n")
 
 
-def test_a_complete_record_reports_every_suite_plus_the_merged_aime(tmp_path: Path) -> None:
+def test_a_complete_record_reports_every_suite_plus_the_merged_aime(tmp_path: Path, monkeypatch: Any) -> None:
+    # The fixture has one problem per suite, whatever this machine has under data/.
+    monkeypatch.setattr(final_eval, "problems_in_files", lambda task: {"MATH500": 1})
+    monkeypatch.setenv("FINAL_EVAL_EXTRA_ARGS", "--attn_implementation sdpa")
     args = _args("--ckpt_root", tmp_path.as_posix())
     groups = final_eval.plan_groups(args)
     by_label = _by_label(groups)
@@ -584,7 +598,66 @@ def test_a_complete_record_reports_every_suite_plus_the_merged_aime(tmp_path: Pa
     assert record["suites"]["AIME"]["accuracy"] == pytest.approx(0.5)
     assert record["k_by_suite"] == EXPECTED_K
     assert record["generate_max_len"] == 2048
+    assert (record["extra_args"], record["summarize_only"]) == ("--attn_implementation sdpa", False)
     assert all(values["accuracy_matches_trainer"] for values in record["groups"]["k4"]["suites"].values())
+
+
+def _k16_group(tmp_path: Path) -> final_eval.EvalGroup:
+    return _by_label(final_eval.plan_groups(_args("--ckpt_root", tmp_path.as_posix())))["k16"]
+
+
+def _k16_rows() -> List[Dict[str, Any]]:
+    return [_row(suite, qid, kid, float(kid % 2)) for suite in ("AMC23", "AIME24", "AIME25")
+            for qid in range(2) for kid in range(16)]
+
+
+def test_a_suite_with_fewer_problems_than_its_file_is_a_problem(tmp_path: Path) -> None:
+    group = _k16_group(tmp_path)
+    _write_group(group, _k16_rows())
+    assert final_eval.summarize_group(group, n_in_file={"AMC23": 2, "AIME24": 2, "AIME25": 2})["problems"] == []
+
+    block = final_eval.summarize_group(group, n_in_file={"AMC23": 40, "AIME24": 2})
+    assert block["problems"] == ["AMC23: the run covered 2 of the 40 problems of the file"]
+    assert block["suites"]["AMC23"]["n_questions_in_file"] == 40
+    assert block["suites"]["AIME25"]["n_questions_in_file"] is None
+
+
+def test_a_draw_without_a_reward_is_a_problem(tmp_path: Path) -> None:
+    """A problem that lost all its rewards would otherwise leave the accuracy without a trace."""
+    group = _k16_group(tmp_path)
+    _write_group(group, _k16_rows())
+    dump = Path(group.eval_jsonl)
+    rows = [json.loads(line) for line in dump.read_text(encoding="utf-8").splitlines()]
+    for row in rows[:16]:
+        row["answer_reward"] = None
+    dump.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    block = final_eval.summarize_group(group)
+    assert any("AMC23: 16 of 32 generations carry no reward" in p for p in block["problems"])
+
+
+def test_an_accuracy_the_trainer_did_not_log_is_a_problem(tmp_path: Path) -> None:
+    group = _k16_group(tmp_path)
+    _write_group(group, _k16_rows())
+    metrics = Path(group.metrics_jsonl)
+    metrics.write_text(metrics.read_text(encoding="utf-8").replace('"eval_AMC23_pass1": 0.5', '"eval_AMC23_pass1": 0.25'),
+                       encoding="utf-8")
+
+    block = final_eval.summarize_group(group)
+    assert block["problems"] == ["AMC23: the accuracy is 0.500000 here and 0.250000 in the trainer's log"]
+
+
+def test_the_problem_count_of_a_suite_is_the_rows_of_its_file_up_to_its_limit(tmp_path: Path) -> None:
+    data = tmp_path / "five.jsonl"
+    data.write_text('{"input": "q"}\n' * 5 + "\n", encoding="utf-8")
+    suites = [
+        {"name": "whole", "path": str(data), "limit": None},
+        {"name": "capped", "path": str(data), "limit": 3},
+        {"name": "absent", "path": str(tmp_path / "none.jsonl"), "limit": None},
+    ]
+    task = tmp_path / "task.yaml"
+    task.write_text(yaml.safe_dump({"environment": {"eval_suites": suites}}), encoding="utf-8")
+    assert final_eval.problems_in_files(task) == {"whole": 5, "capped": 3}
 
 
 def test_a_group_whose_dump_is_missing_is_a_problem_not_an_empty_record(tmp_path: Path) -> None:
@@ -634,7 +707,7 @@ def test_the_final_task_reuses_the_training_block_and_scorer_of_the_math_task() 
 
 
 def test_the_final_task_covers_every_suite_the_training_time_evaluation_measures() -> None:
-    """The main table comes from this file, so it may not be missing a monitored suite."""
+    """Table 7 comes from this file, so it may not be missing a monitored suite."""
     final_names = [s["name"] for s in yaml.safe_load(FINAL_TASK.read_text(encoding="utf-8"))["environment"]["eval_suites"]]
     main_names = [
         s["name"]
@@ -663,7 +736,7 @@ def test_the_shipped_sample_counts_cover_exactly_the_suites_of_the_task() -> Non
 
 
 def test_olympiadbench_is_not_evaluated() -> None:
-    """It was dropped by the protocol: nine tenths of its answers never reach a box."""
+    """The protocol leaves it out: most of the base model's answers never reach a box."""
     text = FINAL_TASK.read_text(encoding="utf-8")
     assert "OlympiadBench" not in text
     assert "OLYMPIADBENCH" not in text

@@ -15,14 +15,12 @@ This repository is released as an engineering-friendly research codebase for the
 
 The release ships two installable tiers plus one historical record:
 
-- `requirements/cpu.lock.txt`: a CPU-only environment. Everything except training
-  runs in it, so a reader without a GPU can still install the package, run the
-  tests, prepare and verify the datasets, run the smoke tests, and produce the
-  analysis figures.
-- `requirements/gpu.lock.txt`: the current training stack. Installation, imports
-  and unit tests are verified on CPU; GPU execution has not yet been validated
-  against this lock, and the file header lists what remains to be validated on a
-  GPU.
+- `requirements/cpu.lock.txt`: a CPU-only environment. A reader without a GPU can
+  install the package, run the tests, prepare and verify the datasets, run the
+  smoke tests, and aggregate stored results in it.
+- `requirements/gpu.lock.txt`: a current training stack. It has been checked on
+  CPU only (installation, imports, unit tests); the paper's runs used
+  `requirements/gpu-paper.lock.txt`.
 - `requirements/gpu-paper.lock.txt`: the maintainers' training environment, kept
   verbatim so the published numbers remain reproducible. It is a record, not a
   recommendation, and it is never repaired.
@@ -40,12 +38,13 @@ The following directories are treated as generated local outputs and must remain
 
 - `data/`
 - `artifacts/`
+- `results/`
 - `ckpt/`
 - `runs/`
 - `wandb/`
 - `models/`
 
-These directories may be created locally while preparing datasets, running experiments, generating plots, or caching models, but they are not part of the release surface.
+These directories may be created locally while preparing datasets, running experiments or caching models, but they are not part of the release surface.
 
 The one intended exception is tiny synthetic fixture data kept under `tests/fixtures/` (and, if needed in the future, `examples/fixtures/`) for lightweight smoke tests and contract-level CI.
 
@@ -80,10 +79,7 @@ courtesy that lingers.
    outright. Internal call sites are updated in the same commit.
 2. **A shim names the release that removes it, on the day it is created.** The
    CHANGELOG entry that introduces the rename says which release drops the old
-   path. A shim whose entry says only "a future release" has no deadline, and
-   the five shims introduced in 0.2.0 show what that costs: they were still in
-   the tree four releases later, so a reader could not tell which of the two
-   spellings was the real one.
+   path; "a future release" is not a deadline.
 3. **The removal ships the whole table.** The release that drops a shim carries
    the complete old path to new path mapping in its CHANGELOG entry, so a reader
    who pinned the old version can migrate by reading one section.

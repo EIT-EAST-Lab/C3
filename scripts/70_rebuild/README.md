@@ -1,23 +1,25 @@
 # scripts/70_rebuild
 
 Drivers for the experiments of the paper, "The Trace Is the State: Exact Credit
-Assignment for LLM Agent Teams" (arXiv:2603.06859v3). A driver emits, and
+Assignment for LLM Agent Teams" (arXiv:2603.06859). A driver emits, and
 optionally runs, the GPU commands of one experiment; the analysis that turns
 their output into the numbers of a table lives in `c3/analysis/rebuild/` and
 runs on the CPU. No result or dataset ships with the repository.
 
-Every driver has a `--dry-run` mode that prints its commands and starts
-nothing, and a CPU unit test under `tests/unit/`.
+The drivers that emit commands (`e1_cells.py`, `e1b_cells.py`, `e3a_cells.py`,
+`e4_reference_cells.py`, `eval_probe.py`, `final_eval.py`) take `--dry-run`,
+which prints the commands and starts nothing. `e4_critic.py`,
+`export_tag_hf.py` and `question_pool.py` do their work themselves and have no
+such mode. Each has a CPU unit test under `tests/unit/`.
 
 ## Code names and the paper
 
-The file names carry the code names the experiments had while they were run.
-This is what each one is in the paper.
+The file names carry short code names. This is what each one is in the paper.
 
 | Code name | Paper | Generation (GPU) | Analysis (CPU) |
 |---|---|---|---|
-| E1 | Section 3; Table 1 (Measured column), Table 3 middle block, Figures 2 and 3; Appendix B.5 (deep workflows, Qwen3-8B) | `e1_cells.py` | `c3.analysis.rebuild.aggregate_e1` |
-| E1, signal and noise | Table 1 (Implied column, S / (S + 2N)), Table 3 lower block (S and N) | the E1 cells | `c3.analysis.rebuild.e1_signal_noise` |
+| E1 | Section 3; Table 1 (Observed column), Table 3 middle block, Figures 2 and 3; Appendix B.5 (deep workflows, Qwen3-8B) | `e1_cells.py` | `c3.analysis.rebuild.aggregate_e1` |
+| E1, signal and noise | Table 1 (Implied column, S / (S + 2N)), Table 3 lower block (S and N), Appendix B.5 (Pearson in place of Spearman) | the E1 cells | `c3.analysis.rebuild.e1_signal_noise` |
 | E1b | Table 3 upper block (the noise law on the 3 x 3 grid of n and c) | `e1b_cells.py` | `c3.analysis.rebuild.aggregate_e1b` |
 | E3a | Section 4 and Appendix B.6 (ablation bias at each decision point), Table 9 | `e3a_cells.py` | `c3.analysis.rebuild.aggregate_e3a`, `c3.analysis.rebuild.e3a_strata` (Table 9) |
 | E4 | Section 4 and Appendix B.7 (learned-critic comparison) | `e4_reference_cells.py`, `e4_critic.py train` and `score` | `e4_critic.py split`, `prepare-reference`, `evaluate` |
@@ -35,29 +37,40 @@ section it appears in, and no value, and is accepted as `--manifest` as it is.
 
 ## Commands
 
-The paths below are examples. `20_data/results` is the results root; pass an
-absolute path when running for real.
+`results` is the results root and the default of every driver; pass
+`--results_root` to keep it elsewhere. A summary records a source file by its
+path from the last `results` directory, so it reads the same wherever the tree
+is kept.
 
 ### Section 3: E1 and E1b
 
 ```bash
-python scripts/70_rebuild/e1_cells.py  --model_root /models --results_root /abs/20_data/results
-python scripts/70_rebuild/e1b_cells.py --model_root /models --results_root /abs/20_data/results
+python scripts/70_rebuild/e1_cells.py  --model_root /models --results_root results
+python scripts/70_rebuild/e1b_cells.py --model_root /models --results_root results
 
-python -m c3.analysis.rebuild.e1_signal_noise --results /abs/20_data/results/E1 \
-    --out /abs/20_data/results/E1/signal_noise_summary.json \
-    --e1-summary /abs/20_data/results/E1/summary.json
+python -m c3.analysis.rebuild.aggregate_e1 --results results/E1 \
+    --manifest configs/results_keys_v3.json --out results/E1/summary.json
+python -m c3.analysis.rebuild.e1_signal_noise --results results/E1 \
+    --out results/E1/signal_noise_summary.json
+python -m c3.analysis.rebuild.aggregate_e1b --results results/E1b \
+    --manifest configs/results_keys_v3.json --out results/E1b/summary.json
 ```
 
-`e1b_cells.py` runs seed A of a grid point before its seed B, and seed B reuses
-the alternatives seed A recorded, so the two differ by continuation noise only.
+The questions are the pool of 500 in `configs/data/pool_informative_ids.json`;
+[docs/30_data_sources.md](../../docs/30_data_sources.md) states the rule that
+selects them, and the two commands that make the list are at the top of
+`question_pool.py`. `e1b_cells.py` runs seed A of a grid point before its seed B, and
+seed B reuses the alternatives seed A recorded, so the two differ by continuation
+noise only.
 
 ### Section 4: E3a and E4
 
 ```bash
-python scripts/70_rebuild/e3a_cells.py --model_root /models --results_root /abs/20_data/results
-python -m c3.analysis.rebuild.e3a_strata --results /abs/20_data/results/E3a/a3/4b \
-    --out /abs/20_data/results/E3a/strata_summary.json
+python scripts/70_rebuild/e3a_cells.py --model_root /models --results_root results
+python -m c3.analysis.rebuild.aggregate_e3a --results results/E3a \
+    --manifest configs/results_keys_v3.json --out results/E3a/summary.json
+python -m c3.analysis.rebuild.e3a_strata --results results/E3a/a3/4b \
+    --out results/E3a/strata_summary.json
 ```
 
 E3a reads the first 150 questions of MATH500 by default (`--split MATH500`).
@@ -65,14 +78,15 @@ E3a reads the first 150 questions of MATH500 by default (`--split MATH500`).
 The E4 sequence (split, reference, critic sweep, scoring, evaluation) with the
 settings of Appendix B.7 is written out at the top of `e4_critic.py`. The
 reference cells are 16 continuations per alternative under replay seeds 3003
-and 4004:
+and 4004; the second one gives the agreement of two independent references that
+the paper sets beside C3's:
 
 ```bash
 python scripts/70_rebuild/e4_reference_cells.py --prep <prep dir> --model_root /models \
-    --results_root /abs/20_data/results
+    --results_root results
 ```
 
-### Section 5 and Appendix B.4: training and the evaluation of record
+### Section 5 and Appendix B.4: training and the final evaluation
 
 ```bash
 export PRETRAIN=Qwen/Qwen3-4B-Instruct-2507
@@ -124,10 +138,10 @@ tokens). The record layout is the one `aggregate_e2` reads:
 for S in 0 1 2 3 4; do
   python scripts/70_rebuild/final_eval.py --policy ckpt/_runs/paper_long_C3_math_seed0/final_hf \
       --method C3 --run_id paper_long_C3_math_seed0 --seed $S \
-      --out /abs/20_data/results/E2/a2_4b/c3/train_s0/eval_s$S/final_eval_record.json
+      --out /abs/results/E2/a2_4b/c3/train_s0/eval_s$S/final_eval_record.json
 done
-python -m c3.analysis.rebuild.aggregate_e2 --results /abs/20_data/results/E2 \
-    --manifest configs/results_keys_v3.json --out /abs/20_data/results/E2/summary.json
+python -m c3.analysis.rebuild.aggregate_e2 --results /abs/results/E2 \
+    --manifest configs/results_keys_v3.json --out /abs/results/E2/summary.json
 ```
 
 Copy the run's `run_config.json`, `budget_ledger.jsonl` and `train.log` into
@@ -147,5 +161,5 @@ python $ACTOR/zero_to_fp32.py $ACTOR <export dir>/fp32 -t global_step250
 python scripts/70_rebuild/export_tag_hf.py --base <the Qwen3-4B-Instruct-2507 snapshot directory> \
     --state <export dir>/fp32 --out <export dir>/final_hf
 python scripts/70_rebuild/final_eval.py --policy <export dir>/final_hf --method MAGRPO_S250 --seed 0 \
-    --out /abs/20_data/results/E2/a2_4b/magrpo_s250/train_s0/eval_s0/final_eval_record.json
+    --out /abs/results/E2/a2_4b/magrpo_s250/train_s0/eval_s0/final_eval_record.json
 ```

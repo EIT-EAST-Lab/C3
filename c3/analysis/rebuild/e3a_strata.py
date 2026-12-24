@@ -2,10 +2,10 @@
 """The stratified ablation bias of E3a: the numbers of Table 9.
 
     python -m c3.analysis.rebuild.e3a_strata \\
-        --results 20_data/results/E3a/a3/4b --out e3a_strata_summary.json
+        --results results/E3a/a3/4b --out e3a_strata_summary.json
 
 E3a measures what removing an agent's message does to the value of a decision
-point (paper arXiv:2603.06859v3, Section 4 and Appendix B.6). Table 9 splits
+point (paper arXiv:2603.06859, Section 4 and Appendix B.6). Table 9 splits
 the decision points by reward sensitivity within the high-influence half: the
 points whose influence is at or above the median, split by whether the sampled
 alternatives differed in value (delta Q > 0) or not. For each of the two strata
@@ -16,9 +16,10 @@ how many points carry zero bias.
 and emits the per-stratum location and spread only when asked
 (`bias_map.e3a_key_values(..., extra_strata_keys=True)`). This module makes
 that call on the same buckets with the same extractor, keeps the
-`E3a.strata.*` keys, and recomputes the nine location and spread numbers a
-second time with plain numpy from the per-point bias vector and the same two
-masks, so that the summary is only written when both readings agree.
+`E3a.strata.*` keys, and checks the nine location and spread numbers against
+plain numpy on the same per-point bias vector and the same two masks. That
+catches a slip in the arithmetic of the summary; it is the same definition
+computed twice, so it says nothing about the definition.
 
 `--results` is the cell directory holding `empty/buckets.jsonl` (the reported
 null form); the layout `scripts/70_rebuild/e3a_cells.py` writes. The summary is
@@ -46,7 +47,7 @@ __all__ = ["TABLE9_KEYS", "LOCATION_KEYS", "strata_keys", "independent_strata", 
 STRATA = ("high_infl_diff", "high_infl_nodiff")
 
 #: The location and spread of the two strata: the nine keys the default
-#: aggregation leaves out, and the ones recomputed independently here.
+#: aggregation leaves out, and the ones checked against numpy here.
 LOCATION_KEYS = tuple(
     ["E3a.strata.%s.%s" % (name, field)
      for name in STRATA

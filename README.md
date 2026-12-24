@@ -4,7 +4,7 @@
     <img src="figs/c3-logo-light.svg" alt="C3, credit assignment by counterfactual continuation" width="360">
   </picture>
   <h3>The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</h3>
-  <p><em>When the trace is the state, credit need not be predicted; it can be exact.</em></p>
+  <p><em>When the trace is the state, credit need not be predicted; its counterfactual can be executed.</em></p>
   <p>
     <a href="https://arxiv.org/abs/2603.06859"><img src="https://img.shields.io/badge/arXiv-2603.06859-B31B1B?style=flat-square" alt="arXiv 2603.06859"></a>
     <a href="https://eit-east-lab.github.io/C3/"><img src="https://img.shields.io/badge/Project-Page-B24A2F?style=flat-square" alt="Project Page"></a>
@@ -15,7 +15,7 @@
 
 ## Overview
 
-Train a team of LLM agents from a single terminal reward and you have to answer, for every message in the trace, how much it was worth. Credit assignment for such teams has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. **C3**, credit assignment by counterfactual continuation, substitutes one message at a decision point, continues the run to the terminal reward, and compares each alternative with the continuation-weighted mean return of the others. Its credit is unbiased, exact up to Monte Carlo error, and needs no learned parameters.
+Train a team of LLM agents from a single terminal reward and you have to answer, for every message in the trace, how much it was worth. Credit assignment for such teams has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. **C3**, credit assignment by counterfactual continuation, substitutes one message at a decision point, continues the run to the terminal reward, and compares each alternative with the continuation-weighted mean return of the others. Its credit is unbiased, with Monte Carlo noise as its only error, and needs no learned parameters.
 
 ## Method
 
@@ -46,9 +46,10 @@ Qwen3-4B: greedy accuracy (%) under a 512-token generation limit, mean ± std ov
 
 ## Quickstart
 
-This runs end to end on a laptop: no GPU, no checkpoints, no model weights.
+This runs on an x86_64 Linux machine with Python 3.11 and no GPU. It needs no checkpoints, no model weights and no dataset download.
 
 ```bash
+git clone https://github.com/EIT-EAST-Lab/C3.git && cd C3
 python -m pip install -r requirements/cpu.lock.txt
 python -m pip install -e . --no-deps
 bash scripts/30_smoke/smoke.sh --task tests/fixtures/tasks/mini_math.yaml --limit 1 --print_example 0
@@ -70,7 +71,7 @@ DRY_RUN=1 RECIPE=main bash scripts/40_train/paper_train.sh   # print the command
 
 Each trained model is evaluated by [scripts/70_rebuild/final_eval.py](scripts/70_rebuild/final_eval.py) (GPU). On the CPU, `python -m c3.analysis.rebuild.aggregate_5seed` turns the records of the 5-seed runs into Tables 2, 8 and 10, and `python -m c3.analysis.rebuild.aggregate_e2` turns those of the long-generation run into Table 7 and its training-token account.
 
-The measurements of Sections 3 and 4 run on a frozen policy: a driver under [scripts/70_rebuild/](scripts/70_rebuild/) generates the rollouts (GPU), and a module under [c3/analysis/rebuild/](c3/analysis/rebuild/) computes the numbers (CPU).
+The measurements of Sections 3 and 4 hold the policy fixed: a driver under [scripts/70_rebuild/](scripts/70_rebuild/) generates the rollouts (GPU), and a module under [c3/analysis/rebuild/](c3/analysis/rebuild/) computes the numbers (CPU).
 
 | Measurement | Generation (GPU) | Analysis (CPU) |
 |---|---|---|
@@ -80,13 +81,13 @@ The measurements of Sections 3 and 4 run on a frozen policy: a driver under [scr
 | Bias of agent ablation (Section 4, Appendix B.6, Table 9) | `e3a_cells.py` | `aggregate_e3a`, `e3a_strata` |
 | Learned critic against C3 (Section 4, Appendix B.7) | `e4_reference_cells.py`; `e4_critic.py` `train` and `score` | `e4_critic.py` `split`, `prepare-reference` and `evaluate` |
 
-Every driver takes `--dry-run`. The full command of each experiment, and the table each code name maps to, are in [scripts/70_rebuild/README.md](scripts/70_rebuild/README.md). The repository ships no data, checkpoints or results.
+The drivers that emit GPU commands take `--dry-run`. The full command of each experiment, and the table each code name maps to, are in [scripts/70_rebuild/README.md](scripts/70_rebuild/README.md). The repository ships no data, checkpoints or results.
 
 ## Repository layout
 
 - [c3/](c3/): Core C3 implementation: protocol, environments, credit assignment, analysis.
 - [openrlhf/](openrlhf/): Vendored upstream RLHF training stack with C3 integration points.
-- [configs/](configs/): Tasks, roles, analyses, execution registries and data manifests.
+- [configs/](configs/): Tasks, roles, analysis defaults, the data manifest and the list of result keys.
 - [requirements/](requirements/): Lock files for the CPU tier, the GPU tier and the paper environment.
 - [scripts/](scripts/): Entrypoints, numbered in the order a new user runs them.
 - [tests/](tests/): Mechanism, contract and unit tests, with tiny fixtures.
@@ -113,7 +114,7 @@ If you find this repository or paper useful for your research, please cite:
 
 ## License
 
-- Code license: [Apache-2.0](LICENSE)
+- Code license: [Apache-2.0](LICENSE). Copyright 2026 The C3 Authors.
 - Citation metadata: [CITATION.cff](CITATION.cff)
 - Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - Upstream provenance: [docs/40_upstream.md](docs/40_upstream.md)

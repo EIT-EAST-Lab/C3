@@ -14,7 +14,7 @@ This repository is a research codebase for reproducing the paper results. We pri
 ## Development setup
 
 The repository installs in two tiers. Contributing to anything except the
-training path needs only the CPU tier, which runs on a laptop.
+training path needs only the CPU tier: an x86_64 Linux machine, no GPU.
 
 1. Create a Python 3.11 environment.
 2. Install a tier:
@@ -64,7 +64,7 @@ The same checks run in CI on every pull request, in
 - Update docs when behavior or CLI contracts change.
 - Add/adjust tests or checks when changing data, eval, or training logic.
 - Preserve backward compatibility of public CLI flags unless the PR explicitly documents a breaking change.
-- Do not commit generated local outputs such as `data/`, `artifacts/`, `ckpt/`, `runs/`, `wandb/`, or `models/`.
+- Do not commit generated local outputs such as `data/`, `artifacts/`, `results/`, `ckpt/`, `runs/`, `wandb/`, or `models/`.
 - Add an entry to [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
 
 ## Prose

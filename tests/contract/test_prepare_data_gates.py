@@ -1,17 +1,9 @@
 """The write door of the data preparation scripts, the MBPP+ row, and MATH-train's reductions.
 
-Issue 2 on the public repository reported three things at once, and all three are here.
-The MBPP+ artifact was 378 rows in which only `task_id` and `source` carried a value,
-because the row builder read MBPP column names out of an EvalPlus task, and its sha256
-pin matched that empty file on every run. The EvalPlus task id `Mbpp/100` does not parse
-as an integer, and the two places that tried fell back to the string and to 0. MATH-train
-still held one problem that also occurs in MATH-test, and one that occurs twice in
-MATH-train itself.
-
-The MBPP+ row that replaced the empty one is a differential test: it carries the inputs
-and the reference solution, and the expected value is what the reference returns. What
-keeps a candidate from writing its own verdict is the order the evaluator runs things in,
-so the order is pinned here against the evaluator itself rather than described.
+The MBPP+ row is a differential test: it carries the inputs and the reference solution,
+and the expected value is what the reference returns. The evaluator runs the generated
+setup after the candidate, so a candidate that defines a function of the harness is
+overwritten; the order is pinned here against the evaluator itself rather than described.
 """
 
 from __future__ import annotations
@@ -187,7 +179,7 @@ def test_the_reference_solution_passes_its_own_tests_and_a_wrong_one_does_not() 
     assert bad["passed"] < bad["total"]
 
 
-def test_a_candidate_cannot_write_its_own_verdict() -> None:
+def test_a_candidate_that_defines_the_harness_function_is_overwritten() -> None:
     """The setup runs after the candidate, so a forged `_c3_case` is simply overwritten.
 
     This is the whole reason the harness is built the way it is, and it holds because
@@ -444,13 +436,18 @@ def test_a_row_without_tests_is_refused(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_whole_script_counts_as_tests_and_an_apps_row_is_judged_on_its_own_key(tmp_path: Path) -> None:
-    """HumanEval scores by one script, APPS by `input_output`; neither has a test_list."""
+def test_a_split_upstream_does_not_have_is_an_error_not_another_split(monkeypatch: Any) -> None:
     pc = _load("prepare_code")
-    human = {"task_id": "HumanEval/0", "prompt": "def f():\n", "test": "assert f() == 1", "entry_point": "f"}
-    apps = {"problem_id": 1, "question": "add two numbers", "input_output": '{"inputs": [], "outputs": []}'}
-    assert pc._write_checked("HumanEval", tmp_path / "he.jsonl", [human]) == 1
-    assert pc._write_checked("APPS", tmp_path / "apps.jsonl", [apps]) == 1
+    asked: List[Any] = []
+
+    def _no_such_split(repo_id: str, config: Optional[str], *, split: str, revision: str) -> Any:
+        asked.append((repo_id, config, split, revision))
+        raise ValueError(f'Unknown split "{split}". Should be one of ["validation"].')
+
+    monkeypatch.setattr(pc, "load_dataset", _no_such_split)
+    with pytest.raises(ValueError, match="Unknown split"):
+        list(pc._load_hf_rows({"id": "org/set", "config": "full", "split": "test", "revision": "a" * 40}))
+    assert asked == [("org/set", "full", "test", "a" * 40)]
 
 
 def test_complete_rows_are_written_unchanged(tmp_path: Path) -> None:

@@ -2,12 +2,13 @@
 """The training token account of one E2 run directory.
 
     python -m c3.analysis.rebuild.e2_tokens \
-        --run 20_data/results/E2/a2_4b/c3/train_s0 --out tokens.json
+        --run results/E2/a2_4b/c3/train_s0 --out tokens.json
 
 What a run directory carries
 ----------------------------
-The platform archives `run_config.json`, `budget_ledger.jsonl`, `c3_task.yaml`
-and `train.log` beside the evaluation seeds. None of them has a token field:
+A run directory of the results tree holds `run_config.json`,
+`budget_ledger.jsonl`, `c3_task.yaml` and `train.log` beside the evaluation
+seeds. None of them has a token field:
 the ledger counts terminal evaluator calls (`c3/utils/budget_ledger.py`, the
 record is `global_step, n_questions_in_batch, n_samples_per_prompt,
 total_eval_calls, ts_unix` and nothing about length), and the only place a
@@ -39,25 +40,17 @@ So the account this script can close is
     total tokens of a step     = total_length    * reward/count
     prompt tokens of a step    = total - generated
 
-summed over the steps. That product is the reading the earlier compute table
-was built from (`overhead_ledger.py`, the row
-`cum_tt += token_len * effective_ads`), so a number from here is comparable
-with the 418.4 M / 616.1 M / 703.1 M of that table, with two differences
-recorded rather than hidden:
+summed over the steps. Three rules of the account:
 
-- that script fell back to 2048 samples and 512 tokens when a step line did not
-  carry the field. Nothing here falls back: a step missing either field is
-  counted in `incomplete_steps` and left out of the totals.
-- that script multiplied MAPPO by eight, because in the January runs MAPPO drew
-  one sample per prompt against the eight of C3 and MAGRPO, and the table
-  reports a matched budget. Nothing here multiplies: every arm of this round
-  launches with `--n_samples_per_prompt 8`. `config.n_samples_per_prompt` is
-  reported so the reader can check that before comparing.
-- that script read the dictionary from the first `{` to the last `}` of the
-  line. Ray sends the stdout of every actor to one stream, so a handful of
-  status lines per run end with another actor's message flushed onto them, and
-  reading to the last `}` loses those steps. `parse_status_line` reads to the
-  `}` that closes the first `{` instead; see its own docstring.
+- nothing falls back to a default: a step missing either field is counted in
+  `incomplete_steps` and left out of the totals.
+- nothing is rescaled. `config.n_samples_per_prompt` is reported beside the
+  totals, so the rollouts per prompt of two runs can be checked before their
+  totals are compared.
+- Ray sends the stdout of every actor to one stream, so a handful of status
+  lines per run end with another actor's message flushed onto them.
+  `parse_status_line` therefore reads to the `}` that closes the first `{`, not
+  to the last `}` of the line; see its own docstring.
 
 What is not recorded
 --------------------
@@ -73,7 +66,7 @@ reason, rather than estimated. The four that matter:
 - the tokens of the evaluation passes, both the terminal evaluator calls and
   the monitoring evaluation. The ledger counts calls, not their length. The
   evaluation writes its own sums beside its accuracies, in a file this script
-  does not open and the archive step does not copy.
+  does not open.
 - the prompt tokens as a recorded quantity. They are a difference of two
   recorded means here, not a third measurement.
 
@@ -90,8 +83,8 @@ every run launched before the record existed, reports None there and says so.
 
 Wall clock comes from the ledger's `ts_unix`, and it is the training time of the
 run rather than the distance between its first and last row. A run that is
-stopped and resumed on another container leaves one long hole in the ledger, and
-the distance from the first row to the last would count that hole as training.
+stopped and resumed later leaves one long hole in the ledger, and the distance
+from the first row to the last would count that hole as training.
 So the rows are cut into contiguous segments wherever the interval between two
 adjacent rows is longer than ten times that ledger's own median row interval,
 and `wall_clock_h` is the sum of the segment spans. Inside a segment the span
@@ -140,7 +133,7 @@ __all__ = [
 #: Schema of the document this script writes.
 SCHEMA = "c3.e2_tokens/1"
 
-#: The files of a training run this script reads, as the platform names them.
+#: The files of a training run this script reads.
 LOG_NAME = "train.log"
 LEDGER_NAME = "budget_ledger.jsonl"
 CONFIG_NAME = "run_config.json"
@@ -178,8 +171,7 @@ DOWNTIME_GAP_FACTOR = 10.0
 #: prints; the right column is what this script calls it.
 LENGTH_FIELDS = (("response_length", "generated"), ("total_length", "total"))
 
-#: Status entries that count the samples of the step, first one wins. The second
-#: spelling is the one `overhead_ledger.py` also accepted.
+#: Status entries that count the samples of the step, first one wins.
 COUNT_FIELDS = ("reward/count", "reward_count")
 
 #: Where each quantity comes from, carried in the output so a reader never has
@@ -282,10 +274,8 @@ STRUCTURAL_GAPS = (
                 "evaluator calls and not their length. Each evaluation pass does write its own "
                 "token sums, as eval_total_tokens and eval_generated_tokens beside its "
                 "accuracies (openrlhf/trainer/ppo_trainer_plugins.py:evaluate), but that is the "
-                "metrics file of the evaluation, which this script does not open and which the "
-                "archive step of the platform does not copy into the results tree"),
-        "would_need": ("reading eval_during_train.jsonl.metrics.jsonl of the run, in the backup "
-                       "copy of the run directory while the archive step leaves it there"),
+                "metrics file of the evaluation, which this script does not open"),
+        "would_need": "reading eval_during_train.jsonl.metrics.jsonl of the run",
     },
     {
         "quantity": "prompt_tokens_as_a_measurement",
@@ -346,9 +336,9 @@ def parse_status_line(line: str) -> Optional[Dict[str, Any]]:
     do not matter.
 
     The dictionary runs from the first `{` to the `}` that closes it, not to the
-    last `}` of the line as `overhead_ledger.py` did in January. Ray writes the
-    stdout of every actor to the same stream, so a second actor's message is
-    sometimes flushed onto the physical line a status dictionary ends on:
+    last `}` of the line. Ray writes the stdout of every actor to the same stream,
+    so a second actor's message is sometimes flushed onto the physical line a
+    status dictionary ends on:
 
         ...iter 97/156: {'policy_loss': ...}(PPOTrainer pid=118945) We did not
         manage to extract a prediction in the correct format. Gold:
@@ -425,7 +415,7 @@ def _role_prefixed(status: Mapping[str, Any], field: str) -> Dict[str, float]:
 
     `policy_sharing_mode per_role` prefixes every actor statistic with the role
     name (openrlhf/trainer/ppo_trainer_plugins.py:ppo_train), so a run launched
-    that way has no plain `response_length` at all. The arms of this round use
+    that way has no plain `response_length` at all. The recipes of the paper use
     `shared`, but a per-role log must not read as a log with no lengths in it.
     """
     out: Dict[str, float] = {}
@@ -534,11 +524,11 @@ def _step_row(parsed: Mapping[str, Any]) -> Dict[str, Any]:
 def ledger_segments(stamps: Sequence[Any]) -> Dict[str, Any]:
     """Cut a ledger's timestamps into the contiguous stretches the run trained in.
 
-    The rule is the one the driver ruled on 2026-09-22: the interval between two
+    The rule: the interval between two
     adjacent rows is downtime, and not training, when it is longer than
     `DOWNTIME_GAP_FACTOR` times the median interval of that same ledger. The
-    wall clock of the run is then the sum of the segment spans, so a stop and
-    resume on another container is outside the account instead of inside it.
+    wall clock of the run is then the sum of the segment spans, so a stop between
+    two parts of a run is outside the account instead of inside it.
 
     The stamps are sorted before they are read, because a resumed run's ledger is
     two files appended to each other and nothing guarantees the order on disk;

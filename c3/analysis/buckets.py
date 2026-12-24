@@ -36,7 +36,7 @@ import json
 import os
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, MutableMapping, Sequence, Tuple, Union
+from typing import Any, Dict, Iterable, Iterator, List, Mapping,  Sequence, Tuple, Union
 
 import numpy as np
 
@@ -45,7 +45,7 @@ from c3.utils.collision_guard import CollisionGuard, ContextKeyCollisionError
 # The validator keeps its own guard. ReplayRunner.build_context_hash observes the
 # same ctx_hash on the global guard with a fingerprint of its own context text,
 # which is not the identity string used here, so sharing one guard made the first
-# bucket ever written look like a collision (seen 2026-09-15 on the A100 run).
+# bucket ever written look like a collision.
 _validation_guard = CollisionGuard()
 from c3.utils.context_key import fingerprint
 

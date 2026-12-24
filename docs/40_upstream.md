@@ -23,7 +23,7 @@ C3 is built on top of **OpenRLHF** and keeps the upstream package namespace unde
 This C3 release is based on OpenRLHF at:
 
 - **UPSTREAM_COMMIT:** `f372a2d41e26c3c47a0f6653fb94c31f5c257942`
-- **UPSTREAM_DESCRIBE:** `v0.9.0-3-gf372a2d`
+- **UPSTREAM_DESCRIBE:** `v0.9.0-3-gf372a2d4`
 - **UPSTREAM_COMMIT_DATE:** `2025-12-11T12:51:17+00:00`
 - **UPSTREAM_VERSION_TXT:** `0.9.1` (from upstream `version.txt`)
 
@@ -70,7 +70,8 @@ diff -rq <path-to-OpenRLHF>/openrlhf ./openrlhf
 ```
 
 This is a raw byte comparison, so it also reports the 39 vendored `.py` files
-that carry the three-line C3 provenance comment at the top of the file. The
+that carry the three-line C3 provenance comment near the top of the file, 11 of
+which are otherwise identical to upstream and say so in that comment. The
 lists in `docs/41_changes_from_openrlhf.md` compare non-blank, non-provenance
 lines instead; the script in step 3 does that.
 
@@ -86,13 +87,14 @@ import hashlib
 c3 = Path("openrlhf")
 up = Path("<path-to-OpenRLHF>/openrlhf")
 
-# 39 of the 44 vendored files start with the three-line C3 provenance comment,
+# 39 of the 45 vendored files carry the three-line C3 provenance comment,
 # and adding it also moved the blank line next to it in a few files. Hash the
 # non-blank, non-provenance lines, or every one of those files reports as
 # modified.
 PROVENANCE = (
     b"# Derived from OpenRLHF",
     b"# Modified by the C3 authors",
+    b"# Vendored without other changes",
     b"# See docs/40_upstream.md",
 )
 

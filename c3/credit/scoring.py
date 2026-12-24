@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """c3.credit.scoring
 
-Scoring utilities used by Rule-B C3.
+Scoring utilities used by C3.
 
 Only batched Q-critic scoring is kept on the main path.
 All legacy C3 credit computations (e.g., K×K Q-matrix / regenerate / variance gating)

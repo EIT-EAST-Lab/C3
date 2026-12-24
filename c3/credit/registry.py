@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-C3 credit provider registry (Rule-B).
+C3 credit provider registry.
 
 This module does two things:
 1) Builds the C3 credit provider instance for the trainer pipeline.
 2) Extracts a *stable* provider cfg dict from CLI args (fail-fast, no silent fallback).
 
-Rule-B policy:
+Policy:
 - Legacy C3 knobs (cf_mode / regenerate / all-k / etc.) are intentionally unsupported.
   If any legacy arg is present (non-None), we raise to avoid silent misconfiguration.
 """
@@ -26,7 +26,7 @@ _ALG_C3 = "c3"
 _ALLOWED_CREDIT_VARIANTS = ("reward_only", "value_assisted", "value_only")
 _ALLOWED_BASELINE_MODES = ("loo", "full_mean")
 
-# Legacy knobs explicitly removed from Rule-B. Presence => fail-fast.
+# Options of an earlier design. Presence => fail-fast.
 _LEGACY_C3_ARG_KEYS = (
     "c3_cf_mode",
     "c3_variance_threshold",
@@ -72,7 +72,7 @@ def _fail_fast_if_legacy_args_present(args: Any) -> None:
     for k in _LEGACY_C3_ARG_KEYS:
         if getattr(args, k, None) is not None:
             raise ValueError(
-                f"[C3][FAIL-FAST] Legacy C3 arg {k!r} is not supported in Rule-B nested rollouts."
+                f"[C3][FAIL-FAST] Legacy C3 arg {k!r} is not supported."
             )
 
 
@@ -106,7 +106,7 @@ def build_credit_provider(
       - None otherwise
 
     Note:
-      Rule-B removes regenerate/per-role callbacks. If a caller still wires it,
+      The provider takes no regenerate or per-role callback. If a caller still wires it,
       we fail-fast to prevent accidental legacy behavior.
     """
     if _norm_lower_str(marl_algorithm) != _ALG_C3:
@@ -116,7 +116,7 @@ def build_credit_provider(
 
     if generate_for_roles is not None:
         raise ValueError(
-            "[C3][FAIL-FAST] generate_for_roles is not supported in Rule-B mainline. "
+            "[C3][FAIL-FAST] generate_for_roles is not supported. "
             "Remove regenerate/per-role wiring from the caller."
         )
 
@@ -135,7 +135,7 @@ def build_credit_cfg_from_args(args: Any) -> Dict[str, Any]:
     """
     Convert CLI args into a provider cfg dict (stable keys, fail-fast).
 
-    Keys consumed by Rule-B provider.compute(...):
+    Keys consumed by provider.compute(...):
       - credit_variant: {"reward_only","value_assisted","value_only"}
       - va_alpha: float in [0,1] (only used by value_assisted)
       - baseline_mode: {"loo","full_mean"}  (ablation: No LOO uses full_mean)
@@ -160,7 +160,7 @@ def build_credit_cfg_from_args(args: Any) -> Dict[str, Any]:
         raise ValueError(f"[C3][FAIL-FAST] c3_va_alpha must be in [0,1], got {alpha}")
     cfg["va_alpha"] = float(alpha)
 
-    # ---- baseline mode (Step3) ----
+    # ---- baseline mode ----
     # Backward-compatible default: loo, but still written as a stable cfg key.
     bm_raw = getattr(args, "c3_baseline_mode", None)
     bm = _norm_lower_str(bm_raw) or "loo"

@@ -138,18 +138,6 @@ def _dump_enabled(args) -> bool:
     return False
 
 
-def _is_c3_run(args, marl_algorithm_lower: str) -> bool:
-    """Robust C3 detection across forks."""
-    for k in ("alg", "algorithm", "rl_alg", "rl_algorithm", "trainer_alg", "train_alg", "ppo_alg"):
-        if _lower(getattr(args, k, None)) == "c3":
-            return True
-    if marl_algorithm_lower == "c3":
-        return True
-    if _lower(getattr(args, "c3_value_mode", None)) in ("value_assisted", "value_only"):
-        return True
-    return False
-
-
 def _infer_fallback_reward_source(
     *, provider_name: str, env_name: str, env_cfg: dict, remote_reward_model: object
 ) -> str:
@@ -203,8 +191,8 @@ def chat_template_kwargs(tokenizer) -> Dict[str, Any]:
     Hybrid-thinking chat templates (the Qwen3 base line, e.g. Qwen3-8B) open every reply with a
     <think> block unless the template is told `enable_thinking=False`. A C3 role speaks in plain
     action messages, the thing the credit instrument measures and the thing a downstream role
-    reads, so thinking stays off on any template that has the switch; the 2026-09-15 Qwen3-8B
-    probe ran with it on and every candidate carried a think block. Templates without the switch
+    reads, so thinking stays off on any template that has the switch: with it on, every message
+    of Qwen3-8B carries a think block. Templates without the switch
     (Qwen3-4B-Instruct-2507, Qwen2.5) receive no extra argument, so their prompts are byte for
     byte what they were. C3_ENABLE_THINKING=1 turns thinking back on for a deliberate experiment.
     """
@@ -509,7 +497,7 @@ class MASRolloutGenerator:
 
         n_samples_per_prompt = int(kwargs.pop("n_samples_per_prompt", args.n_samples_per_prompt))
         marl_alg0 = _lower(getattr(args, "marl_algorithm", "auto") or "auto")
-        is_c3 = _is_c3_run(args, marl_alg0)
+        is_c3 = marl_alg0 == "c3"
         is_mappo = marl_alg0 == "mappo"
 
         dump_enabled = _dump_enabled(args)

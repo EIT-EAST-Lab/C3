@@ -12,5 +12,4 @@ __all__ = [
     "registry",
     "magrpo",
     "mappo",
-    "group_baseline",
 ]
