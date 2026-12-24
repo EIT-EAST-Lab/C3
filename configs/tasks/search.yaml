@@ -19,10 +19,14 @@ environment:
       weight: 1.0
       limit: null
 
-  # Evaluation: the validation split of the distractor setting, in its own order.
+  # Evaluation: the validation split of the distractor setting, in its own order, and the question pool of
+  # Appendix B.10, the 300 questions of that split configs/data/pool_search_ids.json names.
   eval_suites:
     - name: "HOTPOT-dev"
       path: "data/HOTPOT/dev.jsonl"
+      limit: null
+    - name: "SEARCHPOOL"
+      path: "data/HOTPOT/pool_informative.jsonl"
       limit: null
 
   episode_length: 1

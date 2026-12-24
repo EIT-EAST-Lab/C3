@@ -55,6 +55,9 @@ This document is a quick navigation guide to the repository. It is intentionally
 - math reward entry: [c3/envs/math/reward.py](../c3/envs/math/reward.py)
 - code reward entry: [c3/envs/code/reward.py](../c3/envs/code/reward.py)
 - code executor: [c3/envs/code/executor.py](../c3/envs/code/executor.py)
+- search reward entry: [c3/envs/search/reward.py](../c3/envs/search/reward.py), HotpotQA's exact match
+- search tool: [c3/envs/search/retrieval.py](../c3/envs/search/retrieval.py), BM25 over a fixed paragraph library
+- tools a role of a team can call: [c3/protocol/tools.py](../c3/protocol/tools.py)
 - environment dispatch: [c3/envs/registry.py](../c3/envs/registry.py)
 
 ### I want to understand the baselines
@@ -113,7 +116,7 @@ records a source file by its path from the last `results` directory, so the
 | File | What it does | Needs a GPU |
 |---|---|---|
 | [scripts/70_rebuild/README.md](../scripts/70_rebuild/README.md) | The code names of the drivers against the tables and sections of the paper, and the commands of each experiment | |
-| [scripts/70_rebuild/question_pool.py](../scripts/70_rebuild/question_pool.py) | Select the 500 questions of E1 and E1b from the bucket file of a probe and write their id list, `configs/data/pool_informative_ids.json` | no |
+| [scripts/70_rebuild/question_pool.py](../scripts/70_rebuild/question_pool.py) | Select the questions a measurement runs on from the bucket file of a probe, and write their id list (`configs/data/pool_*_ids.json`) | no |
 | [scripts/70_rebuild/e1_cells.py](../scripts/70_rebuild/e1_cells.py) | Emit, and optionally run, the bucket-generation cells of the E1 depth study | yes, except `--dry-run` |
 | [scripts/70_rebuild/e1b_cells.py](../scripts/70_rebuild/e1b_cells.py) | Emit, and optionally run, the cells of the E1b noise-law grid: two continuation seeds per grid point, the second reusing the alternatives of the first | yes, except `--dry-run` |
 | [scripts/70_rebuild/e3a_cells.py](../scripts/70_rebuild/e3a_cells.py) | Emit, and optionally run, the bucket-generation cells of the E3a bias map | yes, except `--dry-run` |
@@ -129,7 +132,7 @@ records a source file by its path from the last `results` directory, so the
 |---|---|
 | [c3/analysis/replay_batched.py](../c3/analysis/replay_batched.py) | How a bucket is generated: alternatives, replays, returns and the seed of every generation. All buckets of a call that need a generation at the same stage reach the policy in one `sample_many` call; `ReplayRunner.run_bucket` is the same code with one bucket |
 | [c3/analysis/rebuild/\_\_init\_\_.py](../c3/analysis/rebuild/__init__.py) | Empty package marker; the file has no docstring |
-| [c3/analysis/rebuild/pool_ids.py](../c3/analysis/rebuild/pool_ids.py) | The one definition of the id of a prepared math row: its `unique_id`, or the first 16 hexadecimal characters of the SHA256 of its problem statement. The pool builder and `question_pool.py` both call it |
+| [c3/analysis/rebuild/pool_ids.py](../c3/analysis/rebuild/pool_ids.py) | The question pools: the id of a prepared row (the id it carries, or the first 16 hexadecimal characters of the SHA256 of its `input`), the id lists, and the rows a list names. The preparation scripts and `question_pool.py` both call it |
 | [c3/analysis/rebuild/splithalf.py](../c3/analysis/rebuild/splithalf.py) | Split-half reliability of within-group credit, per group and per cell |
 | [c3/analysis/rebuild/noise_law.py](../c3/analysis/rebuild/noise_law.py) | E1b: measured against predicted estimator noise of the leave-one-out advantage |
 | [c3/analysis/rebuild/e1_signal_noise.py](../c3/analysis/rebuild/e1_signal_noise.py) | E1: the signal and noise behind split-half reliability, the reliability S / (S + 2N) they imply, and the same reading with Pearson |
@@ -161,6 +164,8 @@ unless the row says otherwise. The role graph column is read off the role file's
 | [configs/tasks/math_c5.yaml](../configs/tasks/math_c5.yaml), five-agent chain | [roles_c5.json](../configs/roles/math/roles_c5.json) | planner, solver, critic, reviser, verifier |
 | [configs/tasks/math_c10.yaml](../configs/tasks/math_c10.yaml), ten-agent chain | [roles_c10.json](../configs/roles/math/roles_c10.json) | reader, planner, decomposer, solver_a, solver_b, integrator, critic, reviser, checker, verifier |
 | [configs/tasks/math_screen.yaml](../configs/tasks/math_screen.yaml), the probe over MATH-test that selects the question pool | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
+| [configs/tasks/code_pool.yaml](../configs/tasks/code_pool.yaml), the coding workflow of Appendix B.10: [code.yaml](../configs/tasks/code.yaml) with `MBPP-test` and its question pool as the suites | [roles_duo.json](../configs/roles/code/roles_duo.json) | reasoner, actor |
+| [configs/tasks/search.yaml](../configs/tasks/search.yaml), the search workflow of Appendix B.10 on HotpotQA; the two searchers call the search tool | [roles_trio.json](../configs/roles/search/roles_trio.json) | searcher_a, searcher_b, answerer |
 | [configs/tasks/math_eval_probe.yaml](../configs/tasks/math_eval_probe.yaml), start-accuracy probe over the candidate benchmarks, evaluation only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
 | [configs/tasks/math_final_eval.yaml](../configs/tasks/math_final_eval.yaml), the final evaluation after training, evaluation only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
 | [configs/tasks/math_5seed.yaml](../configs/tasks/math_5seed.yaml), training task of the 5-seed run (`RECIPE=main`), MATH-train only | [roles_duo.json](../configs/roles/math/roles_duo.json) | reasoner, actor |
@@ -180,7 +185,7 @@ missing from this table.
 | [tests/contract/test_prepare_code_subtract.py](../tests/contract/test_prepare_code_subtract.py) | MBPP-train is written minus the problems that also occur in an evaluation file |
 | [tests/contract/test_prepare_data_gates.py](../tests/contract/test_prepare_data_gates.py) | The write door of both preparation scripts, the MBPP+ differential row, and MATH-train's two reductions |
 | [tests/contract/test_prepare_math_gate.py](../tests/contract/test_prepare_math_gate.py) | The data-prep write door refuses rows without an answer, and CMATH's `golden` column is read |
-| [tests/contract/test_prepare_math_pool.py](../tests/contract/test_prepare_math_pool.py) | The MATH test-split builder, the row-id rule, the id list and the pool builder |
+| [tests/contract/test_prepare_math_pool.py](../tests/contract/test_prepare_math_pool.py) | The MATH test-split builder, the row-id rule, the id lists, and the three question pools as the preparation scripts write them |
 | [tests/contract/test_release_contracts.py](../tests/contract/test_release_contracts.py) | The three paper training recipes in executable form, the budget ledger and the context-key hash |
 | [tests/contract/test_release_surface.py](../tests/contract/test_release_surface.py) | The public release surface: tracked scripts, documentation links, prose, workflows, and every intra-repository import |
 | [tests/mechanism/test_credit_mechanism.py](../tests/mechanism/test_credit_mechanism.py) | The paper's counterfactual credit assignment on CPU (skipped without torch) |
@@ -220,6 +225,7 @@ missing from this table.
 | [tests/unit/test_results_keys_v3.py](../tests/unit/test_results_keys_v3.py) | The key table of the paper: names, units and places only, and accepted by every aggregation as its manifest |
 | [tests/unit/test_role_graph.py](../tests/unit/test_role_graph.py) | The role graph topological order, and the missing dependencies and cycles it refuses |
 | [tests/unit/test_train_args.py](../tests/unit/test_train_args.py) | The trainer's command line: a task file sets what the command line leaves out, a misspelled option stops the run, the paper's runs keep the values of their recipes, and every option is read by something |
+| [tests/unit/test_search_env.py](../tests/unit/test_search_env.py) | The search workflow: what a query returns, what a role with a tool records and a second run reads back, the reward, and the preparation script run whole on a two-question file |
 | [tests/unit/test_task_datasets.py](../tests/unit/test_task_datasets.py) | The task loader: dataset specs from the task file, repository-relative paths and evaluation suite names |
 | [tests/unit/test_task_datasets_align.py](../tests/unit/test_task_datasets_align.py) | Schema alignment before concatenating evaluation suites or training sources |
 

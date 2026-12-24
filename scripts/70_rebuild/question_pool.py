@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""question_pool.py: select the questions the measurements of Section 3 run on.
+"""question_pool.py: select the questions a measurement of the credit runs on.
 
-A probe replays every question of MATH-test a few times on the 2-agent workflow.
-A question enters the pool when the rewards of its probe are not all equal: on
-the others every continuation returned the same reward, so there is little
-credit to rank. The pool is the first `--take` such questions, in the order of
-the question file.
+A probe replays every question of an evaluation file a few times. A question
+enters the pool when the rewards of its probe are not all equal: on the others
+every continuation returned the same reward, so there is little credit to rank.
+The pool is the first `--take` such questions, in the order of the question file.
 
 The probe draws its own samples under its own seed, so the selection shares no
 continuation with the cells measured later on the pool.
 
-What the repository ships is the outcome, `configs/data/pool_informative_ids.json`:
-ids, not problem statements. These two commands produce it, the first on a GPU:
+What the repository ships is the outcome, ids and not problem statements. These two
+commands produce `configs/data/pool_informative_ids.json`, the math pool of
+Section 3, the first of them on a GPU:
 
     python -m c3.analysis.analysis build-buckets \\
         --task configs/tasks/math_screen.yaml --split MATHTEST \\
@@ -25,6 +25,15 @@ ids, not problem statements. These two commands produce it, the first on a GPU:
     python scripts/70_rebuild/question_pool.py \\
         --buckets results/E1screen/a2/4b/n2c2/buckets.jsonl \\
         --questions data/MATH/test_full.jsonl --take 500 --out pool_ids.json
+
+The two pools of Appendix B.10 come from the same probe on the other tasks:
+
+    code    build-buckets --task configs/tasks/code_pool.yaml --split MBPP-test --target_role reasoner
+            --next_role actor --limit 500, with "workflow": "code"; then --questions data/MBPP/test.jsonl
+            --source MBPP-test --take 0, which keeps every problem that qualifies
+    search  build-buckets --task configs/tasks/search.yaml --split HOTPOT-dev --target_role searcher_a
+            --next_role searcher_b --limit 6000, with "workflow": "search"; then
+            --questions data/HOTPOT/dev.jsonl --source HOTPOT-dev --take 300
 
 Only the standard library is imported, through this repository's `row_id`.
 """
@@ -88,7 +97,7 @@ def select(buckets: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any
         raise ValueError("no probe bucket was read")
     differs = {question_key(b["restart"]["question"]): rewards_differ(b) for b in buckets}
     kept = [row_id(row) for row in rows if differs.get(question_key(row["input"]), False)]
-    ids = kept[:take]
+    ids = kept[:take] if take else kept
     meta = [b["meta"] for b in buckets]
     return {
         "source": source,
@@ -110,12 +119,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Select the question pool from a probe's bucket file.")
     ap.add_argument("--buckets", required=True, help="the probe's buckets.jsonl")
     ap.add_argument("--questions", required=True, help="the prepared question file the probe read")
-    ap.add_argument("--take", type=int, default=500, help="how many questions the pool holds")
+    ap.add_argument("--take", type=int, default=500,
+                    help="how many questions the pool holds; 0 keeps every question that qualifies")
     ap.add_argument("--source", default="MATH-test", help="the manifest name of the question file")
     ap.add_argument("--out", required=True, help="the id list to write")
     args = ap.parse_args(argv)
-    if args.take < 1:
-        ap.error("--take must be at least 1")
+    if args.take < 0:
+        ap.error("--take must not be negative")
 
     buckets: List[Dict[str, Any]] = list(read_jsonl(args.buckets))
     try:

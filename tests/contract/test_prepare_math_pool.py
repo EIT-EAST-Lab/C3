@@ -1,16 +1,15 @@
 # tests/contract/test_prepare_math_pool.py
-"""The MATH test artifact and the informative-question pool built out of it.
+"""The MATH test artifact, and the question pools built out of the prepared evaluation files.
 
-Two configuration files used to name data files no script could produce:
-`data/MATH/test_full.jsonl` for the screening task and
-`data/MATH/pool_informative.jsonl` for the `MATHPOOL` evaluation suite. Both are
-manifest entries now, and these tests pin what that costs: the test split is the
-train split's builder pointed at another split, so the two cannot drift apart,
-and the pool is a subset of it named by an id list rather than a second download.
+The test split is the train split's builder pointed at another split, so the two
+cannot drift apart, and a pool is a subset of a prepared evaluation file named by an
+id list rather than a second download: `data/MATH/pool_informative.jsonl` (`MATHPOOL`),
+`data/MBPP/pool_informative.jsonl` (`CODEPOOL`) and
+`data/HOTPOT/pool_informative.jsonl` (`SEARCHPOOL`).
 
 The id list is the part that has to be exact. It carries ids and not problem
-statements, so the builder and the screening pass must compute an id the same
-way; they call one function, and its rule is pinned here.
+statements, so the builder and the selection (scripts/70_rebuild/question_pool.py)
+must compute an id the same way; they call one function, and its rule is pinned here.
 
 Nothing here downloads anything, and the whole file runs in the light local
 environment:
@@ -30,14 +29,18 @@ from typing import Any, Dict, List
 import pytest
 import yaml
 
-from c3.analysis.rebuild.pool_ids import ID_HASH_PREFIX_CHARS, row_id
+from c3.analysis.rebuild.pool_ids import ID_HASH_PREFIX_CHARS, load_pool_ids, pool_rows, row_id
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / 'configs' / 'data_manifest.yaml'
-SHIPPED_ID_LIST = REPO_ROOT / 'configs' / 'data' / 'pool_informative_ids.json'
 
-SKIP_LINE = '[SKIP] MATHPOOL: pool_informative_ids.json is empty'
+#: The shipped pools: the manifest entry, and what the id list says about its probe.
+POOLS = {
+    'MATH-pool': dict(workflow='a2', screened=4999, informative=629, taken=500),
+    'MBPP-pool': dict(workflow='code', screened=500, informative=73, taken=73),
+    'HOTPOT-pool': dict(workflow='search', screened=6000, informative=344, taken=300),
+}
 
 MATH_SUBJECT_CONFIGS = [
     'algebra',
@@ -116,6 +119,12 @@ def _lay_out_parent(tmp_path: Path, rows: List[Dict[str, Any]] = None) -> Path:
 def test_row_id_is_the_unique_id_when_the_row_has_one() -> None:
     assert row_id({'unique_id': 'test/algebra/42.json', 'input': 'x'}) == 'test/algebra/42.json'
     assert row_id({'unique_id': '  spaced  ', 'input': 'x'}) == 'spaced'
+
+
+def test_row_id_is_the_task_id_of_a_code_row_and_the_id_of_a_search_row() -> None:
+    assert row_id({'task_id': 11, 'text': 't', 'input': 'x'}) == '11'
+    assert row_id({'id': '5a8b57f2', 'input': 'x'}) == '5a8b57f2'
+    assert row_id({'id': 'b', 'task_id': 0, 'input': 'x'}) == '0'
 
 
 def test_row_id_falls_back_to_a_hash_of_the_problem_statement() -> None:
@@ -227,34 +236,23 @@ def test_both_math_artifacts_are_written_by_one_builder() -> None:
 
 
 # -----------------------------------------------------------------------------
-# 3. The id list
+# 3. The id lists
 # -----------------------------------------------------------------------------
 
 
-def test_an_empty_id_list_skips_and_writes_nothing(capsys: Any, tmp_path: Path) -> None:
-    ids = _id_list(tmp_path, [])
-    assert preparer._pool_ids_or_skip(_pool_spec(ids)) is None
-    assert capsys.readouterr().out.strip() == SKIP_LINE
+@pytest.mark.parametrize('name', sorted(POOLS))
+def test_the_shipped_id_list_is_the_screened_pool(name: str) -> None:
+    """What the repository ships: the ids `scripts/70_rebuild/question_pool.py` selects."""
+    source = _entry(name)['source']
+    document = json.loads((REPO_ROOT / source['id']).read_text(encoding='utf-8'))
+    assert document['source'] == source['parent']
+    assert document['screen'] == dict(POOLS[name], model='Qwen3-4B-Instruct-2507', n=2, c=2, seed=7)
+    ids = load_pool_ids(REPO_ROOT / source['id'])
+    assert ids == document['unique_ids'] and len(ids) == POOLS[name]['taken']
 
 
-def test_the_shipped_id_list_is_the_screened_pool() -> None:
-    """What the repository ships: the 500 ids `scripts/70_rebuild/question_pool.py` selects."""
-    document = json.loads(SHIPPED_ID_LIST.read_text(encoding='utf-8'))
-    assert document['source'] == 'MATH-test'
-    ids = document['unique_ids']
-    assert len(ids) == 500 and len(set(ids)) == 500
-    assert all(isinstance(i, str) and len(i) == 16 and int(i, 16) >= 0 for i in ids)
-    screen = document['screen']
-    assert screen['taken'] == len(ids)
-    assert screen['informative'] >= screen['taken'] and screen['screened'] >= screen['informative']
-    assert (screen['workflow'], screen['n'], screen['c'], screen['seed']) == ('a2', 2, 2, 7)
-
-    assert preparer._pool_ids_or_skip(_entry('MATH-pool')) == ids
-
-
-def test_a_filled_id_list_is_read_in_file_order(tmp_path: Path) -> None:
-    ids = _id_list(tmp_path, ['u1', 'u2'], taken=2)
-    assert preparer._pool_ids_or_skip(_pool_spec(ids)) == ['u1', 'u2']
+def test_an_id_list_is_read_in_file_order(tmp_path: Path) -> None:
+    assert load_pool_ids(_id_list(tmp_path, ['u2', 'u1'], taken=2)) == ['u2', 'u1']
 
 
 @pytest.mark.parametrize(
@@ -262,36 +260,33 @@ def test_a_filled_id_list_is_read_in_file_order(tmp_path: Path) -> None:
     [
         {'source': 'MATH-test'},
         {'unique_ids': 'u1'},
+        {'unique_ids': []},
         [],
     ],
 )
-def test_an_id_list_without_a_usable_unique_ids_field_fails(tmp_path: Path, document: Any) -> None:
+def test_an_id_list_without_ids_fails(tmp_path: Path, document: Any) -> None:
     path = tmp_path / 'pool_informative_ids.json'
     path.write_text(json.dumps(document), encoding='utf-8')
-    with pytest.raises(SystemExit):
-        preparer.load_pool_ids(path)
+    with pytest.raises(ValueError, match='lists no `unique_ids`'):
+        load_pool_ids(path)
 
 
-def test_a_repeated_or_empty_id_fails(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        preparer.load_pool_ids(_id_list(tmp_path, ['u1', 'u1']))
-    assert 'twice' in str(excinfo.value)
-
-    with pytest.raises(SystemExit) as excinfo:
-        preparer.load_pool_ids(_id_list(tmp_path, ['u1', '  ']))
-    assert 'empty id' in str(excinfo.value)
-
-
-def test_a_taken_count_that_disagrees_with_the_list_fails(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        preparer.load_pool_ids(_id_list(tmp_path, ['u1', 'u2'], taken=500))
-    assert 'screen.taken=500' in str(excinfo.value)
+@pytest.mark.parametrize(
+    'ids, screen, message',
+    [
+        (['u1', 'u1'], {}, 'twice'),
+        (['u1', '  '], {}, 'empty id'),
+        (['u1', 'u2'], {'taken': 500}, 'screen.taken=500'),
+    ],
+)
+def test_a_damaged_id_list_fails(tmp_path: Path, ids: List[str], screen: Dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_pool_ids(_id_list(tmp_path, ids, **screen))
 
 
-def test_a_missing_id_list_fails_instead_of_skipping(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as excinfo:
-        preparer.load_pool_ids(tmp_path / 'nothing_here.json')
-    assert 'id list not found' in str(excinfo.value)
+def test_a_missing_id_list_fails(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match='id list not found'):
+        load_pool_ids(tmp_path / 'nothing_here.json')
 
 
 # -----------------------------------------------------------------------------
@@ -303,14 +298,7 @@ def test_the_pool_takes_the_named_rows_in_the_order_the_list_gives(tmp_path: Pat
     out_dir = _lay_out_parent(tmp_path)
     ids = ['u1', row_id({'input': 'c'}), 'u2']
 
-    rows = list(
-        preparer._prepare_math_pool(
-            _pool_spec(_id_list(tmp_path, ids)),
-            ids=ids,
-            out_dir=out_dir,
-            outputs=OUTPUTS,
-        )
-    )
+    rows = preparer._prepare_math_pool(_pool_spec(_id_list(tmp_path, ids)), out_dir=out_dir, outputs=OUTPUTS)
 
     assert [r['input'] for r in rows] == ['b', 'c', 'a']
     assert rows[1] == {'input': 'c', 'answer': '3'}
@@ -320,45 +308,27 @@ def test_the_pool_takes_the_named_rows_in_the_order_the_list_gives(tmp_path: Pat
 
 def test_an_id_that_is_not_in_the_parent_fails(tmp_path: Path) -> None:
     out_dir = _lay_out_parent(tmp_path)
-    ids = ['u1', 'not-a-row']
-
+    spec = _pool_spec(_id_list(tmp_path, ['u1', 'not-a-row']))
     with pytest.raises(SystemExit) as excinfo:
-        list(
-            preparer._prepare_math_pool(
-                _pool_spec(_id_list(tmp_path, ids)),
-                ids=ids,
-                out_dir=out_dir,
-                outputs=OUTPUTS,
-            )
-        )
-
-    message = str(excinfo.value)
-    assert '[FAIL] MATH-pool' in message
-    assert '1 of 2 ids are not in MATH-test' in message
+        preparer._prepare_math_pool(spec, out_dir=out_dir, outputs=OUTPUTS)
+    assert '[FAIL] MATH-pool: 1 of 2 ids are not in' in str(excinfo.value)
 
 
 def test_an_unprepared_parent_fails_rather_than_writing_an_empty_pool(tmp_path: Path) -> None:
+    spec = _pool_spec(_id_list(tmp_path, ['u1']))
     with pytest.raises(SystemExit) as excinfo:
-        list(
-            preparer._prepare_math_pool(
-                _pool_spec(_id_list(tmp_path, ['u1'])),
-                ids=['u1'],
-                out_dir=tmp_path / 'prepared',
-                outputs=OUTPUTS,
-            )
-        )
+        preparer._prepare_math_pool(spec, out_dir=tmp_path / 'prepared', outputs=OUTPUTS)
     assert 'is not prepared yet' in str(excinfo.value)
 
 
 def test_a_parent_with_two_rows_of_the_same_id_fails(tmp_path: Path) -> None:
     out_dir = _lay_out_parent(tmp_path, [{'input': 'a', 'unique_id': 'u1'}, {'input': 'b', 'unique_id': 'u1'}])
-    with pytest.raises(SystemExit) as excinfo:
-        preparer.index_rows_by_id(out_dir / 'MATH' / 'test_full.jsonl', name='MATH-test')
-    assert 'repeats the row id' in str(excinfo.value)
+    with pytest.raises(ValueError, match='repeats the row id'):
+        pool_rows(_id_list(tmp_path, ['u1']), out_dir / 'MATH' / 'test_full.jsonl')
 
 
 # -----------------------------------------------------------------------------
-# 5. What the manifest says about the two new entries
+# 5. What the manifest says about them
 # -----------------------------------------------------------------------------
 
 
@@ -382,20 +352,31 @@ def test_math_test_declares_the_row_count_that_guards_its_unfilled_pin() -> None
     assert entry['sha256'] is None or len(str(entry['sha256'])) == 64
 
 
-def test_the_pool_entry_is_optional_and_derived_from_math_test() -> None:
-    entry = _entry('MATH-pool')
+@pytest.mark.parametrize('name, parent', [('MATH-pool', 'MATH-test'), ('MBPP-pool', 'MBPP-test'),
+                                          ('HOTPOT-pool', 'HOTPOT-dev')])
+def test_a_pool_entry_is_optional_and_names_its_parent_and_its_id_list(name: str, parent: str) -> None:
+    entry = _entry(name)
 
-    assert entry['output_path'] == 'data/MATH/pool_informative.jsonl'
     assert entry['optional'] is True
     assert 'expected_rows' not in entry
-    assert entry['source']['parent'] == 'MATH-test'
-    assert entry['source']['id'] == 'configs/data/pool_informative_ids.json'
+    assert entry['source']['kind'] == 'local' and entry['source']['parent'] == parent
+    assert Path(entry['output_path']).name == 'pool_informative.jsonl'
+    assert Path(entry['output_path']).parent == Path(_entry(parent)['output_path']).parent
     assert (REPO_ROOT / entry['source']['id']).is_file()
 
 
-def test_neither_new_entry_is_a_training_artifact() -> None:
-    """The naming contract is what the overlap gate reads; both must be evaluation files."""
-    for name in ('MATH-test', 'MATH-pool'):
+@pytest.mark.parametrize('task, suite, name', [('math_a2', 'MATHPOOL', 'MATH-pool'),
+                                               ('code_pool', 'CODEPOOL', 'MBPP-pool'),
+                                               ('search', 'SEARCHPOOL', 'HOTPOT-pool')])
+def test_the_measurement_task_reads_the_prepared_pool(task: str, suite: str, name: str) -> None:
+    config = yaml.safe_load((REPO_ROOT / 'configs' / 'tasks' / f'{task}.yaml').read_text(encoding='utf-8'))
+    suites = {s['name']: s['path'] for s in config['environment']['eval_suites']}
+    assert suites[suite] == _entry(name)['output_path']
+
+
+def test_no_pool_and_no_parent_is_a_training_artifact() -> None:
+    """The naming contract is what the overlap gate reads; all of them must be evaluation files."""
+    for name in ('MATH-test', 'HOTPOT-dev', *POOLS):
         assert not name.endswith('-train')
 
 

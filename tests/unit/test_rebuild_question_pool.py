@@ -77,6 +77,13 @@ def test_the_pool_is_the_first_questions_whose_rewards_differ(tmp_path: Path) ->
     assert document["unique_ids"] == [row_id({"input": "What is 2 + 2?"}), row_id({"input": "What is 4 + 4?"})]
 
 
+def test_take_zero_keeps_every_question_that_qualifies(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    assert _run(files, "--take", "0") == 0
+    document = json.loads(files["out"].read_text(encoding="utf-8"))
+    assert document["screen"]["taken"] == document["screen"]["informative"] == len(document["unique_ids"]) == 3
+
+
 def test_a_statement_that_differs_in_whitespace_only_is_the_same_question(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert _run(files, "--take", "3") == 0
