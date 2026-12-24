@@ -1,4 +1,4 @@
-"""The code executor: whose process its resource limits land on, and what it reads and returns.
+"""The code executor: whose process its resource limits land on, what it reads and returns, and a worker that fails.
 
 `_apply_rlimits` sets a CPU budget and a 4 GB address space with `setrlimit`, which
 applies to whatever process calls it. That is right for the child that runs one sample
@@ -7,6 +7,8 @@ and wrong for every other caller, a test that reaches `_exec_all` directly inclu
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import types
 from typing import Any, Dict, List, Tuple
@@ -112,6 +114,51 @@ def test_a_failure_with_a_long_message_does_not_become_a_timeout() -> None:
     assert (info["passed"], info["total"]) == (1, 3)
     assert score == pytest.approx(1 / 3)
     assert all(len(text) < 1000 for text in info["fail_examples"])
+
+
+def test_a_worker_that_never_reaches_the_program_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """A child that starts by importing a main module that is not there ends before the program: no score is given."""
+    if code_executor._get_mp_ctx().get_start_method() == "fork":
+        pytest.skip("a forked child imports nothing when it starts")
+    main = sys.modules["__main__"]
+    monkeypatch.setattr(main, "__spec__", None)
+    monkeypatch.setattr(main, "__file__", str(tmp_path / "gone.py"), raising=False)
+    with pytest.raises(RuntimeError, match="did not reach the program"):
+        code_executor.run_mbpp_tests(
+            candidate_code="def add(a, b):\n    return a + b",
+            ref_code=None,
+            sample_meta={"test_list": ["assert add(1, 2) == 3"]},
+            timeout=5,
+        )
+
+
+def test_a_program_that_ends_its_worker_fails_its_tests() -> None:
+    """Past its CPU budget the worker is killed: the program was reached, so it scores 0."""
+    pytest.importorskip("resource")
+    score, info = code_executor.run_mbpp_tests(
+        candidate_code="def spin():\n    while True:\n        pass",
+        ref_code=None,
+        sample_meta={"test_list": ["spin()"]},
+        timeout=1,
+        cpu_s=1,
+    )
+    assert (score, info["passed"], info["total"]) == (0.0, 0, 1)
+
+
+def test_the_order_of_a_set_is_the_same_in_every_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A program that returns `list(set(...))` keeps its score: the worker's string hashing has the seed 0."""
+    monkeypatch.setenv("C3_CODE_MP_CTX", "spawn")
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
+    order = subprocess.run([sys.executable, "-c", "print(list(set('abcdefgh')))"], check=True, text=True,
+                           capture_output=True, env={**os.environ, "PYTHONHASHSEED": "0"}).stdout.strip()
+    score, info = code_executor.run_mbpp_tests(
+        candidate_code="def letters():\n    return list(set('abcdefgh'))",
+        ref_code=None,
+        sample_meta={"test_list": [f"assert letters() == {order}"]},
+        timeout=5,
+    )
+    assert (score, info["fail_examples"]) == (1.0, [])
+    assert "PYTHONHASHSEED" not in os.environ
 
 
 @pytest.mark.parametrize("end", ["<|im_end|>", "<|endoftext|>", "\n<|im_end|>", ""])
