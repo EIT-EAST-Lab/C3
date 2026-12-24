@@ -5,7 +5,7 @@ The 5-seed runs: Table 2 and Table 8 of the paper, and the paired test of Table 
     python -m c3.analysis.rebuild.aggregate_5seed --results <records root> \
         --out summary.json [--table tables.md] [--manifest configs/results_keys_v3.json]
 
-The paper is "The Trace Is the State: Exact Credit Assignment for LLM Agent
+The paper is "The Trace Is the State: Unbiased Credit Assignment for LLM Agent
 Teams" (arXiv:2603.06859). Its 5-seed runs train each method under 5
 training seeds (`scripts/40_train/paper_train.sh`, `RECIPE=main` for the
 2-agent workflow and `RECIPE=a3` for the 3-agent one) and evaluate every trained

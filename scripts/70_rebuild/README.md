@@ -1,7 +1,7 @@
 # scripts/70_rebuild
 
-Drivers for the experiments of the paper, "The Trace Is the State: Exact Credit
-Assignment for LLM Agent Teams" (arXiv:2603.06859). A driver emits, and
+Drivers for the experiments of the paper, "The Trace Is the State: Unbiased
+Credit Assignment for LLM Agent Teams" (arXiv:2603.06859). A driver emits, and
 optionally runs, the GPU commands of one experiment; the analysis that turns
 their output into the numbers of a table lives in `c3/analysis/rebuild/` and
 runs on the CPU. No result or dataset ships with the repository.

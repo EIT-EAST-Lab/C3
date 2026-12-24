@@ -3,7 +3,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="figs/c3-logo-dark.svg">
     <img src="figs/c3-logo-light.svg" alt="C3, credit assignment by counterfactual continuation" width="360">
   </picture>
-  <h3>The Trace Is the State: Exact Credit Assignment for LLM Agent Teams</h3>
+  <h3>The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams</h3>
   <p><em>When the trace is the state, credit need not be predicted; its counterfactual can be executed.</em></p>
   <p>
     <a href="https://iclr.cc/Conferences/2027"><img src="https://img.shields.io/badge/ICLR-2027-2E7D5B?style=flat-square" alt="ICLR 2027"></a>
@@ -102,14 +102,15 @@ If you find this repository or paper useful for your research, please cite:
 
 ```bibtex
 @misc{chen2026trace,
-  title         = {The Trace Is the State: Exact Credit Assignment for {LLM} Agent Teams},
+  title         = {The Trace Is the State: Unbiased Credit Assignment for {LLM} Agent Teams},
   author        = {Yanjun Chen and Yirong Sun and Hanlin Wang and Jinghan Wang and Xinming Zhang and Xiaoyu Shen and Wenjie Li and Wei Zhang},
   year          = {2026},
   eprint        = {2603.06859},
   archivePrefix = {arXiv},
   primaryClass  = {cs.LG},
   doi           = {10.48550/arXiv.2603.06859},
-  url           = {https://arxiv.org/abs/2603.06859}
+  url           = {https://arxiv.org/abs/2603.06859},
+  note          = {Published as a conference paper at ICLR 2027}
 }
 ```
 

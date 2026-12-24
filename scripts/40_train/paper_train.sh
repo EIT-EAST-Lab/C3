@@ -4,7 +4,7 @@ set -euo pipefail
 # scripts/40_train/paper_train.sh
 #
 # One-command launcher for the training runs of the paper
-# (arXiv:2603.06859, "The Trace Is the State: Exact Credit Assignment for
+# (arXiv:2603.06859, "The Trace Is the State: Unbiased Credit Assignment for
 # LLM Agent Teams"). RECIPE picks which trained table to reproduce:
 #
 #   RECIPE=main  Table 2: the 5-seed run, 2-agent workflow (Reasoner, Actor),

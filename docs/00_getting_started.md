@@ -6,7 +6,7 @@ implementation audit.
 
 ## About this repository
 
-Reference implementation for the paper **The Trace Is the State: Exact Credit Assignment for LLM Agent Teams**.
+Reference implementation for the paper **The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams**.
 
 Paper status: accepted at ICLR 2027; on arXiv as [2603.06859](https://arxiv.org/abs/2603.06859). The companion project page is at [eit-east-lab.github.io/C3](https://eit-east-lab.github.io/C3/).
 
