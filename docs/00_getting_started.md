@@ -88,7 +88,9 @@ python -m pip check
 
 To reproduce the published numbers against the exact stack that produced them,
 install `requirements/gpu-paper.lock.txt` instead. It is a verbatim snapshot of
-the maintainers' training environment and is intentionally not repaired.
+the maintainers' training environment and is intentionally not repaired, published
+security advisories included: give it an environment of its own and expose no
+service from it.
 
 FlashAttention has no wheels: it builds from source and needs a CUDA toolchain
 (`nvcc`). It is therefore absent from `requirements/cpu.lock.txt` and

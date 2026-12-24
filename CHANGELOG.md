@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Version numbers do not signal breaking changes; an entry that has any names them
 in its first paragraph.
 
+## [Unreleased]
+
+### Changed
+
+- `requirements/cpu.lock.txt` raises seven pins to releases without a published
+  security advisory: aiohttp, certifi, filelock, multidict, pyasn1, urllib3 and
+  yarl. Its header says why transformers stays. `requirements/gpu-paper.lock.txt`
+  remains the untouched record of the paper's environment, and now says that some of
+  its versions have such advisories.
+
 ## [0.3.2] - 2026-12-24
 
 **This release removes modules, commands and options, and changes a training
