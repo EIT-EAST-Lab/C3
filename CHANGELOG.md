@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Version numbers do not signal breaking changes; an entry that has any names them
 in its first paragraph.
 
-## [Unreleased]
+## [0.3.3] - 2026-12-25
 
 **This release covers the seven tables the ICLR 2027 version of the paper adds (R1 to
 R7), and renames things on the way.** A prepared `data/` directory needs

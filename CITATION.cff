@@ -27,8 +27,8 @@ keywords:
   - multi-agent reinforcement learning
   - counterfactual continuation
   - large language models
-version: 0.3.2
-date-released: "2026-12-24"
+version: 0.3.3
+date-released: "2026-12-25"
 preferred-citation:
   type: article
   title: "The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams"
