@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Version numbers do not signal breaking changes; an entry that has any names them
 in its first paragraph.
 
-## [0.3.4] - unreleased
+## [0.3.4] - 2026-12-28
 
 **C3 without the training stack.** The estimator is now one file that can be copied into
 another project, with a page on what a comparison against C3 has to keep. Nothing that
@@ -25,10 +25,11 @@ trains, evaluates or aggregates has changed.
 
 ### Changed
 
-- README says what C3 does in words that cannot be read as an ablation: it samples several
-  messages at one decision point and runs the downstream agents from each.
-- README and the results section of the project page describe the critic of Section 4 as
-  trained on C3's rollouts at other decision points, which is how Appendix B.7 trains it.
+- README and the abstract on the project page say what C3 does in words that cannot be read
+  as an ablation: it samples several messages at one decision point and runs the downstream
+  agents from each. The abstract is that of the ICLR 2027 final version.
+- Both describe the critic of Section 4 as trained on C3's rollouts at other decision
+  points, which is how Appendix B.7 trains it.
 - README and project page link the first author's page.
 
 ## [0.3.3] - 2026-12-25

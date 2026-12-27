@@ -28,7 +28,7 @@ keywords:
   - counterfactual continuation
   - large language models
 version: 0.3.4
-date-released: "2026-12-25"
+date-released: "2026-12-28"
 preferred-citation:
   type: article
   title: "The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams"
