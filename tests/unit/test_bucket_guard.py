@@ -99,8 +99,8 @@ def test_the_validator_ignores_what_the_replay_runner_observed(fresh_guards, mon
         global_guard().observe(ctx_hash, fingerprint(identity), where="test")
 
     # And the failure as it happened: point the validator back at the global
-    # guard, which is what the code did before ff183d4, and the same bucket is
-    # refused on its first sighting.
+    # guard, which is what 0.1.0 did, and the same bucket is refused on its
+    # first sighting.
     global_guard().reset()
     global_guard().observe(ctx_hash, fingerprint(ctx_text),
                            where="ReplayRunner/build_context_hash")
