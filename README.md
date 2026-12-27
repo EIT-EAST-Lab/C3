@@ -16,7 +16,7 @@
 
 ## Overview
 
-Train a team of LLM agents from a single terminal reward and you have to answer, for every message in the trace, how much it was worth. Credit assignment for such teams has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. **C3**, credit assignment by counterfactual continuation, substitutes one message at a decision point, continues the run to the terminal reward, and compares each alternative with the continuation-weighted mean return of the others. Its credit is unbiased, with Monte Carlo noise as its only error, and needs no learned parameters.
+Train a team of LLM agents from a single terminal reward and you have to answer, for every message in the trace, how much it was worth. Credit assignment for such teams has mostly been treated as prediction: a learned critic, a trajectory-level score, or an agent ablation stands in for the counterfactual that defines credit, which is rarely run. Teams that communicate through a shared context are different: when everything a downstream agent reads is written into the trace, the trace is the state, and that counterfactual can be executed. **C3**, credit assignment by counterfactual continuation, samples several messages at one decision point, runs the downstream agents from each of them to the terminal reward, and credits each message with its mean return minus the continuation-weighted mean return of the others. No agent or message is removed, no default stands in for a message, and no model guesses how the run would have ended. Its credit is unbiased, with Monte Carlo noise as its only error, and needs no learned parameters.
 
 ## Method
 
@@ -30,7 +30,7 @@ Train a team of LLM agents from a single terminal reward and you have to answer,
 
 When the trace is the state, a credit signal can be judged as any estimator is: by bias, variance, and agreement with an independent reference. C3 is unbiased under that condition; on the other two criteria, and in training, the paper reports:
 
-- **Agreement with a reference.** On the 2-agent chain, from 4 continuations, C3 ranks alternatives at **0.69** rank correlation against a 16-continuation reference, near the **0.73** at which 2 such references agree; a critic trained on the same rollouts reaches **0.29**.
+- **Agreement with a reference.** On the 2-agent chain, from 4 continuations, C3 ranks alternatives at **0.69** rank correlation against a 16-continuation reference, near the **0.73** at which 2 such references agree; a critic trained on C3's rollouts at other decision points reaches **0.29**.
 - **Variance.** Given the sampled alternatives, the variance of each advantage estimate follows a derived law with no term for the number of agents; at the opening decision point of 6 workflows of 2 to 10 decision points, the observed variance is **0.90 to 1.07** times the law.
 - **Training.** Used as the advantage in training a 2-agent team, C3 beats MAGRPO, the stronger baseline, by **+8.28** points on MATH500 over 5 training seeds (Holm-corrected p < 0.001).
 - **Cost.** At a 2048-token generation limit, C3 spends **37%** fewer training tokens than MAPPO, since only the messages downstream of a decision point are regenerated.
@@ -57,6 +57,21 @@ bash scripts/30_smoke/smoke.sh --task tests/fixtures/tasks/mini_math.yaml --limi
 ```
 
 The two installation tiers, data preparation and the GPU path are in [docs/00_getting_started.md](docs/00_getting_started.md).
+
+## Use C3 in your own code
+
+The estimator is one file that imports the standard library only, [c3/estimator.py](c3/estimator.py): copy it into your project, or import it from here. In a training loop, with 8 runs per question arranged as 2 messages of the first role and 4 of the second under each:
+
+```python
+from c3.estimator import standardize, tree_credits
+
+reasoner, actor = tree_credits([[1, 1, 0, 1], [0, 1, 0, 0]])  # the rewards of the 8 runs
+advantages = standardize(reasoner + actor)                    # within the question, across the roles
+```
+
+On any workflow you can replay, `measure(sample, play_out)` credits the messages of one decision point from two functions of yours: one draws a message from the acting role's policy, the other runs the rest of the team from it.
+
+Comparing against C3, or describing it in a paper: [docs/22_c3_as_a_baseline.md](docs/22_c3_as_a_baseline.md) has the six conditions a comparison has to keep and test vectors to check your own version against.
 
 ## Reproducing the paper
 
@@ -120,6 +135,8 @@ If you find this repository or paper useful for your research, please cite:
   note          = {Published as a conference paper at ICLR 2027}
 }
 ```
+
+[Yanjun Chen](https://battam1111.github.io/) is the first author and the contact for questions about the paper.
 
 ## License
 

@@ -46,7 +46,7 @@
           <p class="eyebrow">ICLR 2027</p>
           <h1>The Trace Is the State: Unbiased Credit Assignment for LLM Agent Teams</h1>
           <p class="authors">
-            Yanjun Chen<sup>1,2*</sup>, Yirong Sun<sup>1</sup>, Hanlin Wang<sup>2</sup>, Jinghan Wang<sup>3</sup>, Xinming Zhang<sup>1</sup>, Xiaoyu Shen<sup>1</sup>, Wenjie Li<sup>2</sup>, Wei Zhang<sup>1&dagger;</sup>
+            <a href="https://battam1111.github.io/">Yanjun Chen</a><sup>1,2*</sup>, Yirong Sun<sup>1</sup>, Hanlin Wang<sup>2</sup>, Jinghan Wang<sup>3</sup>, Xinming Zhang<sup>1</sup>, Xiaoyu Shen<sup>1</sup>, Wenjie Li<sup>2</sup>, Wei Zhang<sup>1&dagger;</sup>
           </p>
           <p class="affiliations">
             <sup>1</sup>Eastern Institute of Technology &nbsp; <sup>2</sup>The Hong Kong Polytechnic University &nbsp; <sup>3</sup>Harbin Institute of Technology
@@ -161,7 +161,7 @@ Figure 2: Reliability follows the signal share of the variance, and the noise fo
         </div>
         <div class="prose-card">
           <p>
-Scored against a reference of 16 fresh continuations that shares none of its rollouts, C3 from 4 continuations ranks alternatives at 0.69 rank correlation, near the 0.73 at which 2 such references agree; a critic trained on the same rollouts reaches 0.29. Used as the advantage in training a 2-agent team on Qwen3-4B, C3 beats MAGRPO, the stronger baseline, by +8.28 points on MATH500 over 5 training seeds (Holm-corrected p &lt; 0.001). At a 2048-token generation limit it spends 37% fewer training tokens than MAPPO, because only the messages downstream of a decision point are regenerated.
+Scored against a reference of 16 fresh continuations that shares none of its rollouts, C3 from 4 continuations ranks alternatives at 0.69 rank correlation, near the 0.73 at which 2 such references agree; a critic trained on C3's rollouts at other decision points reaches 0.29. Used as the advantage in training a 2-agent team on Qwen3-4B, C3 beats MAGRPO, the stronger baseline, by +8.28 points on MATH500 over 5 training seeds (Holm-corrected p &lt; 0.001). At a 2048-token generation limit it spends 37% fewer training tokens than MAPPO, because only the messages downstream of a decision point are regenerated.
           </p>
         </div>
         <figure class="table-panel">

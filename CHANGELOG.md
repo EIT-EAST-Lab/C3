@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Version numbers do not signal breaking changes; an entry that has any names them
 in its first paragraph.
 
+## [0.3.4] - unreleased
+
+**C3 without the training stack.** The estimator is now one file that can be copied into
+another project, with a page on what a comparison against C3 has to keep. Nothing that
+trains, evaluates or aggregates has changed.
+
+### Added
+
+- `c3/estimator.py`: the credit of Equation 4, credits on a tree of runs, the
+  standardization of Appendix B.2, a `measure` for any workflow that can be replayed, and
+  the signal, noise, reliability and continuation counts of Section 3. Standard library
+  only. `python -m c3.estimator records.jsonl` prints the reliability of measured decision
+  points in the terms of Table 1. The tests hold it to the trainer's credit and to the
+  analysis behind Table 1, value for value.
+- `docs/22_c3_as_a_baseline.md`: six conditions a comparison against C3 has to keep, test
+  vectors for another implementation, and how to describe the method.
+
+### Changed
+
+- README says what C3 does in words that cannot be read as an ablation: it samples several
+  messages at one decision point and runs the downstream agents from each.
+- README and the results section of the project page describe the critic of Section 4 as
+  trained on C3's rollouts at other decision points, which is how Appendix B.7 trains it.
+- README and project page link the first author's page.
+
 ## [0.3.3] - 2026-12-25
 
 **This release covers the seven tables the ICLR 2027 version of the paper adds (R1 to

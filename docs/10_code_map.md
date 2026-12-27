@@ -38,6 +38,11 @@ This document is a quick navigation guide to the repository. It is intentionally
 6. [openrlhf/trainer/ppo_utils/experience_maker.py](../openrlhf/trainer/ppo_utils/experience_maker.py)
 7. [c3/credit/](../c3/credit)
 
+### I want to use C3 in my own code
+
+- the estimator in one file, standard library only: [c3/estimator.py](../c3/estimator.py)
+- what a comparison against C3 has to keep, with test vectors: [docs/22_c3_as_a_baseline.md](22_c3_as_a_baseline.md)
+
 ### I want to run the repository
 
 - fast smoke: [scripts/30_smoke/smoke.sh](../scripts/30_smoke/smoke.sh)
@@ -200,6 +205,7 @@ missing from this table.
 | [tests/unit/test_ds_config_offload.py](../tests/unit/test_ds_config_offload.py) | The DeepSpeed training config under an optimizer offload: the key that lets a non-DeepSpeed CPU optimizer offload, and the switch that puts the optimizer states on the CPU |
 | [tests/unit/test_e2_curves.py](../tests/unit/test_e2_curves.py) | The E2 monitoring curve: a point in percent, the problem count recovered from the per-problem dump, and the two absences it reports instead of filling |
 | [tests/unit/test_e2_tokens.py](../tests/unit/test_e2_tokens.py) | The E2 token account: one status line taken apart, the totals as products of the two recorded means, and the steps left out rather than guessed |
+| [tests/unit/test_estimator.py](../tests/unit/test_estimator.py) | The one-file estimator against the trainer's credit and standardization and against the analysis of Table 1, and that the file runs when copied out of the package |
 | [tests/unit/test_eval_method_labels.py](../tests/unit/test_eval_method_labels.py) | What a method label may be along the evaluation path: the label of a variant or of a checkpoint is evaluated as the algorithm it starts with, and a label that names none still falls through |
 | [tests/unit/test_logprob_chunking.py](../tests/unit/test_logprob_chunking.py) | The row chunking of the experience-phase log-probability forwards: the switch both forwards read, the packed-sequence guard, the batch-layer weight move, and that a chunked pass returns what one call returns |
 | [tests/unit/test_math_answer_scoring.py](../tests/unit/test_math_answer_scoring.py) | Scoring a math answer: the answer text is parsed and never executed, what the parser accepts, the numeric tolerance, and the refusal to score without the packages the task asks for |

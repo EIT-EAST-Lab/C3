@@ -10,7 +10,7 @@ Reference implementation for the paper **The Trace Is the State: Unbiased Credit
 
 Paper status: accepted at ICLR 2027; on arXiv as [2603.06859](https://arxiv.org/abs/2603.06859). The companion project page is at [eit-east-lab.github.io/C3](https://eit-east-lab.github.io/C3/).
 
-Repository version 0.3.3. See [CHANGELOG.md](../CHANGELOG.md) for what changed and why.
+Repository version 0.3.4. See [CHANGELOG.md](../CHANGELOG.md) for what changed and why.
 
 `C3` is a paper-aligned research codebase designed to support:
 
@@ -27,6 +27,7 @@ Repository version 0.3.3. See [CHANGELOG.md](../CHANGELOG.md) for what changed a
 - **Code Layout**: [Code Map](10_code_map.md)
 - **Paper-to-Code Mapping**: [Implementation Audit](20_implementation_audit.md)
 - **Development Invariants**: [Implementation Checklist](21_implementation_checklist.md)
+- **Comparing against C3**: [C3 as a Baseline](22_c3_as_a_baseline.md)
 - **Data Provenance**: [Data Sources](30_data_sources.md)
 - **How Models Are Measured**: [Evaluation Protocol](32_evaluation_protocol.md)
 - **Release Surface**: [Release Policy](50_release_policy.md)
