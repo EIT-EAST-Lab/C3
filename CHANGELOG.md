@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Version numbers do not signal breaking changes; an entry that has any names them
 in its first paragraph.
 
+## [Unreleased]
+
+### Fixed
+
+- MAPPO, and any other method with a critic or a reward model, starts under Transformers 5.
+  Before this, building the critic stopped with `'CriticModel' object has no attribute
+  'all_tied_weights_keys'`, also in the environment of `requirements/gpu.lock.txt`. The fix is
+  upstream OpenRLHF's (`c0e2ee247`), and a CPU test now builds both kinds of model.
+
+### Changed
+
+- `requirements/gpu.lock.txt` is resolved again (vLLM 0.35.0, torch 2.14.0, Transformers
+  5.25.1, DeepSpeed 0.20.3), and C3 and MAPPO have trained with it on four A100 GPUs, from the
+  base model to the final checkpoint. The old file had 15 packages with published advisories;
+  two are left, both without a fixed release so far.
+- The installation guide says how to build flash-attn against torch 2.14, that the training
+  machine needs `nvcc`, and how to make a first short run, with the flags for four 80 GB GPUs
+  and the time it takes.
+
 ## [0.3.4] - 2026-12-28
 
 **C3 without the training stack.** The estimator is now one file that can be copied into

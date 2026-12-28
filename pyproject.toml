@@ -40,7 +40,7 @@ cpu = [
 ]
 
 # GPU tier: the training and paper-reproduction stack. Needs NVIDIA GPUs.
-# Pinned, internally consistent versions live in requirements/gpu.lock.txt.
+# Pinned versions that have trained together live in requirements/gpu.lock.txt.
 train = [
   "vllm>=0.10",
   "ray[default]>=2.40",

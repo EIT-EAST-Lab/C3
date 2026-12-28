@@ -51,7 +51,7 @@ This repository includes standard open-source policy files:
 | | CPU tier | GPU tier |
 |---|---|---|
 | Hardware | an x86_64 Linux machine, no GPU | the same with NVIDIA GPUs |
-| CUDA runtime | not used | CUDA 13 with `requirements/gpu.lock.txt` (torch 2.13.0, which pulls the CUDA 13 runtime wheels), CUDA 12.8 with `requirements/gpu-paper.lock.txt` (torch 2.9.0+cu128, the paper environment) |
+| CUDA runtime | not used | CUDA 13 with `requirements/gpu.lock.txt` (torch 2.14.0, which pulls the CUDA 13 runtime wheels), CUDA 12.8 with `requirements/gpu-paper.lock.txt` (torch 2.9.0+cu128, the paper environment) |
 | Python | 3.11 | 3.11 |
 | Enables | unit tests, dataset preparation and verification, smoke tests, the aggregation of stored results into the paper's tables, the release gate | everything above, plus training, rollout generation and the learned critic |
 | Lock file | `requirements/cpu.lock.txt` | `requirements/gpu.lock.txt` |
@@ -103,11 +103,27 @@ The plain consequence: `import openrlhf.cli.train_ppo_ray` and
 does, because the CLI's `--attn_implementation` defaults to
 `flash_attention_2` (`openrlhf/cli/train_ppo_ray_tooling.py`) and
 `scripts/40_train/paper_train.sh` does not override it. The aggregation of
-stored results runs in the CPU tier. Install flash-attn on the GPU machine with
-`pip install -e ".[flash]" --no-build-isolation`
-before running `scripts/40_train`. That extra installs flash-attn and
-ring-flash-attn: ring attention (the sequence-packing path across ranks) needs
-both, and raises a `RuntimeError` naming the install command at the point of use.
+stored results runs in the CPU tier. Install flash-attn on the GPU machine
+before running `scripts/40_train`. Its newest release, 2.8.3.post2, asks the
+compiler for C++17, and the headers of torch 2.14 need C++20, so change that one
+word before building:
+
+```bash
+python -m pip download flash-attn==2.8.3.post2 --no-deps --no-binary :all: --no-build-isolation
+tar xf flash_attn-2.8.3.post2.tar.gz
+sed -i 's/c++17/c++20/g' flash_attn-2.8.3.post2/setup.py
+python -m pip install ./flash_attn-2.8.3.post2 --no-build-isolation
+python -m pip install ring-flash-attn
+```
+
+The torch 2.9 of `requirements/gpu-paper.lock.txt` takes C++17, so there the
+extra is enough: `pip install -e ".[flash]" --no-build-isolation`. Ring attention
+(the sequence-packing path across ranks) needs both packages, and raises a
+`RuntimeError` naming the install command at the point of use.
+
+The machine that trains needs `nvcc` and a matching `g++` as well, even when
+flash-attn was built elsewhere: DeepSpeed compiles its FusedAdam, and vLLM its
+FlashInfer kernels, when the first run starts.
 
 Reproduction scripts export the repository root on `PYTHONPATH` themselves, through
 [scripts/_lib/common_env.sh](../scripts/_lib/common_env.sh).
@@ -197,6 +213,25 @@ RECIPE=main bash scripts/40_train/paper_train.sh
 is appended to every run, for the flags of the machine's hardware layout (GPU
 and vLLM engine counts, colocation, offloading). Each run writes its
 checkpoints and final model under its own directory, `ckpt/_runs/<run_id>/`.
+
+#### A first run
+
+To see the whole path work before a full recipe, take one of the printed command
+lines and append a limit on the problems and the layout of the machine. This is
+what C3 and MAPPO were checked with on four 80 GB GPUs:
+
+```bash
+--max_samples 256 \
+--actor_num_gpus_per_node 4 --ref_num_gpus_per_node 4 --critic_num_gpus_per_node 4 --colocate_all_models \
+--vllm_num_engines 4 --vllm_tensor_parallel_size 1 --vllm_gpu_memory_utilization 0.6 --vllm_enable_sleep \
+--deepspeed_enable_sleep --zero_stage 2 --gradient_checkpointing
+```
+
+The recipe takes 128 problems per update and passes over the data five times, so
+256 problems make ten updates, each followed by an evaluation on MATH500. For C3
+that is about half an hour. MAPPO first trains its critic alone for 64 steps
+(`--critic_warmup_steps`), each on fresh rollouts, which takes an hour and a half
+before the first update; a smaller number is enough for a first run.
 
 ### Evaluation and measurements
 

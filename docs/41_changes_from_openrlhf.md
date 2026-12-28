@@ -124,6 +124,12 @@ Counts (within `openrlhf/`):
   call that raises `RuntimeError` naming ring attention and the install command. With flash-attn
   installed the imported names, the call sites and every code path are unchanged.
 
+**Taken from a later upstream commit:**
+- `openrlhf/models/model.py`
+  The reward and critic classes call `self.post_init()` at the end of their constructors, as
+  upstream does since `c0e2ee247` (2026-03-08). Transformers 5 needs it to load either class.
+  It initializes no weights of a loaded model: `from_pretrained()` turns that off.
+
 **Complete modified-file list (for audit):**
 - `openrlhf/cli/train_ppo_ray.py`
 - `openrlhf/datasets/__init__.py`

@@ -69,9 +69,8 @@ Two things the badges do not show:
   tree by hand and compares the leave-one-out advantages against values computed by hand, so the
   arithmetic at the centre of the method can be confirmed in seconds.
 - **The GPU tier is installed and imported, not trained end to end, in CI.** No hosted runner has
-  the hardware. `requirements/gpu.lock.txt` records exactly which checks were run against it and
-  which were not, and `requirements/gpu-paper.lock.txt` pins the environment that produced the
-  published numbers.
+  the hardware. `requirements/gpu.lock.txt` records the training runs it was checked with, and
+  `requirements/gpu-paper.lock.txt` pins the environment that produced the published numbers.
 
 ## Extended paper-facing checks
 
@@ -106,7 +105,9 @@ HF_BASE='Qwen/Qwen3-4B-Instruct-2507' RUN_SFT_EVAL=1 bash scripts/90_audit/relea
 - `requirements/cpu.lock.txt` was regenerated from a fresh virtual environment,
   and its header states when and how.
 - `requirements/gpu.lock.txt` was regenerated, and its header says what was
-  checked and on what machine.
+  checked and on what machine. A re-freeze is checked by training with it: C3 and
+  MAPPO, as in "A first run" of `docs/00_getting_started.md`. Importing the
+  training code is not enough, since the critic is only built when a run starts.
 - `requirements/gpu-paper.lock.txt` is untouched. It is a historical record.
 
 ## Documentation

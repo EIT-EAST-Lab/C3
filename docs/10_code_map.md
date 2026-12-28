@@ -239,6 +239,7 @@ missing from this table.
 | [tests/unit/test_search_env.py](../tests/unit/test_search_env.py) | The search workflow: what a query returns, what a role with a tool records and a second run reads back, the reward, and the preparation script run whole on a two-question file |
 | [tests/unit/test_task_datasets.py](../tests/unit/test_task_datasets.py) | The task loader: dataset specs from the task file, repository-relative paths and evaluation suite names |
 | [tests/unit/test_task_datasets_align.py](../tests/unit/test_task_datasets_align.py) | Schema alignment before concatenating evaluation suites or training sources |
+| [tests/unit/test_value_head_models.py](../tests/unit/test_value_head_models.py) | A critic and a reward model built from a saved one-layer model, which is where a new Transformers release shows |
 
 The fixtures these use are [tests/fixtures/data/](../tests/fixtures/data):
 `overlap_manifest.yaml`, `overlap_train.jsonl`, `overlap_eval_clean.jsonl` and

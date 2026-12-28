@@ -1,8 +1,8 @@
 name: ci-cpu
 
 # Everything here runs on a CPU-only runner. The GPU tier (training, vLLM, Ray,
-# DeepSpeed) cannot be exercised in CI; see requirements/gpu.lock.txt for the
-# list of checks that still need a GPU.
+# DeepSpeed) cannot be exercised in CI; the header of requirements/gpu.lock.txt
+# names the training runs that stack was checked with.
 #
 # The install block below is the CPU tier block of docs/00_getting_started.md
 # verbatim. The commands after it differ from that guide's installation check

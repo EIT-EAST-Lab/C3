@@ -18,8 +18,8 @@ The release ships two installable tiers plus one historical record:
 - `requirements/cpu.lock.txt`: a CPU-only environment. A reader without a GPU can
   install the package, run the tests, prepare and verify the datasets, run the
   smoke tests, and aggregate stored results in it.
-- `requirements/gpu.lock.txt`: a current training stack. It has been checked on
-  CPU only (installation, imports, unit tests); the paper's runs used
+- `requirements/gpu.lock.txt`: a current training stack. C3 and MAPPO have
+  trained with it on GPUs, and its header says how; the paper's runs used
   `requirements/gpu-paper.lock.txt`.
 - `requirements/gpu-paper.lock.txt`: the maintainers' training environment, kept
   verbatim so the published numbers remain reproducible. It is a record, not a
