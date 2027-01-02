@@ -136,7 +136,7 @@ If you find this repository or paper useful for your research, please cite:
 }
 ```
 
-[Yanjun Chen](https://battam1111.github.io/) is the first author and the contact for questions about the paper.
+[Yanjun Chen](https://yanjunchen.me/) is the first author and the contact for questions about the paper.
 
 ## License
 
